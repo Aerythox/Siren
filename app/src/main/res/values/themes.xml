@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Siren" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/setup_bg</item>
+        <item name="android:statusBarColor">@color/setup_bg</item>
+        <item name="android:navigationBarColor">@color/setup_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.Siren.Alarm" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/critical_red</item>
+        <item name="android:statusBarColor">@color/critical_red</item>
+        <item name="android:navigationBarColor">@color/critical_red</item>
+    </style>
+</resources>

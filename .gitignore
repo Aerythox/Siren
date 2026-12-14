@@ -1,0 +1,39 @@
+# Build output and caches
+build/
+.gradle/
+.kotlin/
+.externalNativeBuild/
+.cxx/
+captures/
+
+# IDE
+.idea/
+*.iml
+
+# Machine-specific
+local.properties
+
+# Secrets: supplied per company, never committed (step 2+)
+google-services.json
+**/google-services.json
+*service-account*.json
+siren-company.json
+**/siren-company.json
+
+# Artifacts
+*.apk
+*.aab
+*.zip
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Siren server settings (Directus token, ingest key): per install, never committed
+siren-server.json
+**/siren-server.json
+node_modules/
+# Phone connection file (Directus address + this phone's token), named in local.properties
+siren-connection*.properties
+# Company settings: one per company, never committed (siren-company.example.json is)
+siren-company.json

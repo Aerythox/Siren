@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "company": {
+    "name": "Acme Foods",
+    "placeLabel": "Acme · Cold store"
+  },
+  "tablePrefix": "acme_siren_",
+  "source": {
+    "name": "iot-temp",
+    "label": "cold storage monitor"
+  },
+  "networkHint": "the office Wi-Fi",
+  "people": {
+    "holders": {
+      "collection": "acme_cardholders",
+      "id": "id",
+      "firstName": "first_name",
+      "lastName": "last_name",
+      "status": "status",
+      "activeValue": "Active",
+      "deletedAt": "deleted_at"
+    },
+    "cards": {
+      "collection": "acme_cards",
+      "id": "id",
+      "holderId": "cardholder_id",
+      "number": "card_number",
+      "status": "status",
+      "activeValue": "Active",
+      "validFrom": "valid_from",
+      "validUntil": "valid_until",
+      "deletedAt": "deleted_at"
+    }
+  },
+  "cardRules": [
+    "WIEGAND26_LE",
+    "UID32_LE",
+    "UID32_BE"
+  ]
+}

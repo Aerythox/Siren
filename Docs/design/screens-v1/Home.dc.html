@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Siren home with phone health</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FAFAF9; color: #1C1917; font-family: Inter, sans-serif; display: flex; flex-direction: column; padding: 40px 20px 24px; gap: 16px">
+  <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; letter-spacing: 3px; font-size: 13px; color: #B91C1C">SIREN</span>
+
+  <div style="display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: #FEF3C7; border: 1.5px solid #B45309">
+    <div style="display: flex; align-items: center; gap: 10px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20Z"></path><line x1="12" y1="10" x2="12" y2="14"></line><line x1="12" y1="17.5" x2="12" y2="17.6"></line></svg>
+      <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px; color: #78350F">This phone may miss alerts</span>
+    </div>
+    <span style="font-size: 15px; line-height: 1.4; color: #78350F">{{cause}}</span>
+    <button type="button" style="height: 48px; border: 0; border-radius: 24px; background: #1C1917; color: #FFFFFF; font-family: Inter, sans-serif; font-size: 15px; font-weight: 600; cursor: pointer">{{fix}}</button>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 17px">Who gets alerts</h2>
+    <div style="display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E7E5E4; border-radius: 16px">
+      <sc-for list="{{people}}" as="p" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; box-sizing: border-box; border-bottom: 1px solid #F5F5F4">
+          <span style="width: 36px; height: 36px; border-radius: 18px; background: #E7E5E4; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px">{{p.initial}}</span>
+          <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0">
+            <span style="font-size: 15px; font-weight: 600">{{p.name}}</span>
+            <span style="font-size: 13px; color: #57534E">{{p.note}}</span>
+          </div>
+          <sc-if value="{{p.ok}}" hint-placeholder-val="{{ true }}">
+            <span style="font-size: 13px; font-weight: 600; color: #15803D">Ready</span>
+          </sc-if>
+          <sc-if value="{{p.bad}}" hint-placeholder-val="{{ false }}">
+            <span style="font-size: 13px; font-weight: 700; color: #B45309">May miss alerts</span>
+          </sc-if>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 17px">Recent alerts</h2>
+    <div style="display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E7E5E4; border-radius: 16px">
+      <sc-for list="{{alerts}}" as="a" hint-placeholder-count="2">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; box-sizing: border-box; border-bottom: 1px solid #F5F5F4">
+          <span style="font-size: 12px; font-weight: 700; letter-spacing: 1px; color: {{a.color}}; width: 64px">{{a.level}}</span>
+          <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0">
+            <span style="font-size: 15px; font-weight: 600">{{a.title}}</span>
+            <span style="font-size: 13px; color: #57534E">{{a.note}}</span>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"problem":{"editor":"enum","options":["offline","dnd"],"default":"offline"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const people = [
+      { initial: 'Y', name: 'You', note: 'Problem found on this phone', ok: false },
+      { initial: 'A', name: 'Ana', note: 'Last checked in 2 min ago', ok: true },
+      { initial: 'B', name: 'Ben', note: 'No check-in for 5 h', ok: false }
+    ];
+    const alerts = [
+      { level: 'CRITICAL', color: '#B91C1C', title: 'Freezer 2 too warm', note: 'Acknowledged by Ana · back in range 09:20' },
+      { level: 'AMBER', color: '#B45309', title: 'Freezer 1 getting warm', note: 'Yesterday 16:05 · back in range' }
+    ];
+    const offline = (this.props.problem ?? 'offline') === 'offline';
+    return {
+      cause: offline
+        ? 'Not connected to the alert server since 08:12. Siren only rings while connected. Join the office Wi-Fi.'
+        : 'Siren can no longer ring through Do Not Disturb. A phone update may have turned it off.',
+      fix: offline ? 'Try again' : 'Fix it, then send a test',
+      people: people.map((p) => ({ ...p, bad: !p.ok })),
+      alerts
+    };
+  }
+}
+</script>
+</body>
+</html>

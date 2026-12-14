@@ -1,0 +1,12 @@
+{
+  "name": "siren-server",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Siren step 2: takes iot-temp alerts, writes iot_siren_* rows in Directus, runs escalation, acks and all-clear.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=22" }
+}

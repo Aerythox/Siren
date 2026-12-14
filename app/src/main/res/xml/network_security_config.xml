@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The alert server (Directus) is LAN-only and served over plain http/ws on the office network
+     (user decision 2026-12-14). Its address is per company and not known at build time, so
+     cleartext is allowed app-wide. Siren talks to nothing else. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

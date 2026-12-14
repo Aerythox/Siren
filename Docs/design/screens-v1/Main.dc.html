@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Siren critical alarm</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#FECACA}a:hover{color:#FFFFFF}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: {{ground}}; color: #FFFFFF; font-family: Inter, sans-serif; display: flex; flex-direction: column; padding: 56px 24px 32px; gap: 20px">
+  <div style="display: flex; justify-content: space-between; align-items: center">
+    <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; letter-spacing: 3px; font-size: 13px; color: #FECACA">SIREN</span>
+    <span style="font-size: 13px; color: #FECACA">from iot_temp</span>
+  </div>
+
+  <div style="display: flex; align-items: center; gap: 12px">
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"></polygon><line x1="12" y1="7" x2="12" y2="13"></line><circle cx="12" cy="16.5" r="0.6" fill="#FFFFFF"></circle></svg>
+    <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 28px; letter-spacing: 2px">CRITICAL</span>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 4px">
+    <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 34px; line-height: 1.1">Freezer 2 is too warm</h1>
+    <span style="font-size: 15px; color: #FECACA">Cold room B · probe 2</span>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 6px; padding: 18px; border-radius: 16px; background: rgba(0,0,0,0.28)">
+    <div style="display: flex; align-items: baseline; gap: 10px">
+      <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 56px; line-height: 1">-3.8 °C</span>
+      <span style="font-size: 15px; font-weight: 600">rising ↑</span>
+    </div>
+    <span style="font-size: 15px; color: #FECACA">Limit -5 °C · since 08:41 · 6 min ago</span>
+  </div>
+
+  <sc-if value="{{notAcked}}" hint-placeholder-val="{{ true }}">
+    <div style="display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.4">
+      <span style="font-weight: 600">Alerting Ana in 4:32 if nobody acknowledges</span>
+      <span style="color: #FECACA">Also alerted: Ana, Ben · nobody has acknowledged yet</span>
+    </div>
+  </sc-if>
+  <sc-if value="{{acked}}" hint-placeholder-val="{{ false }}">
+    <div style="display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.4">
+      <span style="font-weight: 600">Acknowledged by you · 08:47</span>
+      <span style="color: #FECACA">Sound off for everyone. Escalation stopped. The alert stays open until the reading is back in range.</span>
+    </div>
+  </sc-if>
+
+  <div style="flex-grow: 1"></div>
+
+  <sc-if value="{{notAcked}}" hint-placeholder-val="{{ true }}">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <button type="button" onClick="{{ack}}" style="height: 72px; border: 0; border-radius: 36px; background: #FFFFFF; color: #7F1D1D; font-family: Inter, sans-serif; font-size: 19px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#7F1D1D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        Hold to acknowledge
+      </button>
+      <button type="button" style="height: 52px; border: 2px solid rgba(255,255,255,0.6); border-radius: 26px; background: transparent; color: #FFFFFF; font-family: Inter, sans-serif; font-size: 16px; font-weight: 600; cursor: pointer">Silence 2 min</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{acked}}" hint-placeholder-val="{{ false }}">
+    <button type="button" onClick="{{undo}}" style="height: 52px; border: 2px solid rgba(255,255,255,0.6); border-radius: 26px; background: transparent; color: #FFFFFF; font-family: Inter, sans-serif; font-size: 16px; font-weight: 600; cursor: pointer">Back to the ringing state (demo)</button>
+  </sc-if>
+
+  <a href="#" style="text-align: center; font-size: 14px">Unlock for details, notes and calling the site</a>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"ground":{"editor":"color","default":"#B91C1C","options":["#B91C1C","#991B1B","#7F1D1D"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { acked: false }; }
+  renderVals() {
+    const acked = this.state.acked;
+    return {
+      ground: acked ? '#3F1212' : (this.props.ground ?? '#B91C1C'),
+      acked,
+      notAcked: !acked,
+      ack: () => this.setState({ acked: true }),
+      undo: () => this.setState({ acked: false })
+    };
+  }
+}
+</script>
+</body>
+</html>

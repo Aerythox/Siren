@@ -1,0 +1,11 @@
+{
+  "PORT": 8090,
+  "HOST": "0.0.0.0",
+  "DIRECTUS_URL": "http://<directus-host>:<port>",
+  "DIRECTUS_TOKEN": "<siren server role token>",
+  "INGEST_KEY": "<long random string; iot-temp's webhook URL ends with ?key=this>",
+  "IOT_TEMP_URL": "http://<iot-temp-host>:8088",
+  "SOURCE_NAME": "iot-temp",
+  "TICK_MS": 5000,
+  "STALE_MINUTES": 15
+}
