@@ -15,6 +15,7 @@ Owner: Moe. Status: created in the shared Directus 2026-12-14. Tables use the co
 | Table | Purpose | Main columns |
 |---|---|---|
 | `iot_siren_sources` | Systems that raise alerts (iot-temp first) | id, name, kind, enabled |
+| `iot_siren_source_devices` | One row per alarm button; Siren Server only, phones have no access | id, source_id → sources (ON DELETE CASCADE), device_key (unique), place, key_hash (SHA-256 of the button's key, never the key), enabled, status ONLINE/OFFLINE/FAULT, last_seen_at, offline_after_seconds (default 180), last_press_at, last_test_at, last_boot_at, firmware_version, rssi (Wi-Fi signal, dBm), battery_mv (empty = no battery sensing), on_battery (empty = no mains sensing), created_at, updated_at |
 | `iot_siren_alerts` | One row per alert episode | id, source_id → sources, source_ref (e.g. the iot-temp incident id), level AMBER/CRITICAL, title, message, place, value, limit_value, unit (alarm screen), status OPEN/ACKNOWLEDGED/CLEARED, started_at, acknowledged_at, cleared_at, dedupe_key (unique: source + source_ref + level) |
 | `iot_siren_people` | Who can receive alerts | id, display_name, active, cardholder_id (optional link to the access system) |
 | `iot_siren_contacts` | How to reach them (sensitive) | id, person_id → people, channel PUSH/EMAIL, address, verified, active |

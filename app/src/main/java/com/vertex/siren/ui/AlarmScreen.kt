@@ -71,6 +71,7 @@ fun AlarmScreen(
     onSilence: () -> Unit,
     onUnlock: () -> Unit,
     onClose: () -> Unit,
+    onButtonDetails: (() -> Unit)? = null, // a freezer button alarm: its view-only card
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
@@ -131,10 +132,11 @@ fun AlarmScreen(
             }
             if (acked) {
                 val at = Format.clock(ringing.acknowledgedAt!!)
+                val stays = "Sound off for everyone. Escalation stopped. ${Format.staysOpen(a)}"
                 val (head, body) = when (ringing.end) {
-                    AlarmController.End.CLEARED -> "Back in range · $at" to "The reading recovered. Alarm stopped for everyone."
-                    AlarmController.End.ACK_ELSEWHERE -> "Acknowledged by someone else · $at" to "Sound off for everyone. Escalation stopped. The alert stays open until the reading is back in range."
-                    else -> "Acknowledged by you · $at" to "Sound off for everyone. Escalation stopped. The alert stays open until the reading is back in range."
+                    AlarmController.End.CLEARED -> Format.ended(a, at)
+                    AlarmController.End.ACK_ELSEWHERE -> "Acknowledged by someone else · $at" to stays
+                    else -> "Acknowledged by you · $at" to stays
                 }
                 Text(head, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text(body, color = Secondary, fontSize = 15.sp)
@@ -165,6 +167,11 @@ fun AlarmScreen(
                 border = BorderStroke(1.5.dp, Color.White),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
             ) { Text("Close", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+        }
+        if (onButtonDetails != null) {
+            TextButton(onClick = onButtonDetails, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Text("See the freezer button", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
         }
         TextButton(onClick = onUnlock, modifier = Modifier.fillMaxWidth().height(48.dp)) {
             Text("Unlock for details and notes", color = Secondary, fontSize = 14.sp, textAlign = TextAlign.Center)

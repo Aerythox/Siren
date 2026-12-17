@@ -99,4 +99,13 @@ class SirenLogicTest {
         StepId.values().forEach { assertTrue(SetupChecks.causeText(it).isNotBlank()) }
         assertEquals(false, com.vertex.siren.model.TestPeople.people(false).first { it.isMe }.ready)
     }
+
+    @Test fun buttonAlarmsEndWhenTheButtonIsReset() {
+        val temp = com.vertex.siren.model.TestAlerts.critical(0)
+        val button = temp.copy(value = Double.NaN, limit = Double.NaN)
+        assertEquals("Back in range · 09:20", com.vertex.siren.model.Format.ended(temp, "09:20").first)
+        assertEquals("Button reset · 09:20", com.vertex.siren.model.Format.ended(button, "09:20").first)
+        assertEquals("The alarm stays open until the button is reset.", com.vertex.siren.model.Format.staysOpen(button))
+        assertEquals("The alert stays open until the reading is back in range.", com.vertex.siren.model.Format.staysOpen(temp))
+    }
 }

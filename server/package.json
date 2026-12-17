@@ -6,7 +6,9 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "make-cert": "node scripts/make-cert.js",
+    "register-button": "node scripts/register-button.js"
   },
   "engines": { "node": ">=22" }
 }

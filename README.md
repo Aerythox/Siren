@@ -22,3 +22,10 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. `local.properties` (sdk.dir) i
 
 
 Server: `cd server && npm test` (fake Directus; nothing leaves the machine), `npm start` to run.
+
+## Room map (wall screen, read only)
+`http://<server>:8090/map?key=<MAP_KEY>` shows each room on a floor plan: its temperature, its emergency button, and doors. A pressed button turns the room red (darker red once acknowledged, with "<name> is going"). It stays red until someone has acknowledged it and the button is reset; nobody can clear it in the app. An offline or faulty button gets an amber ring. If the screen gets no fresh data for 60 s it greys out and says "Map offline: check phones". The map only shows; alarms are acknowledged in the Siren app.
+- **Off until `MAP_KEY` is set** in `server/siren-server.json`, because the map shows who is responding. The page itself has no secrets; its data (`/map/state`) needs the key.
+- **Floor plan:** `"layout"` in `siren-company.json`, cells left to right. A room is `{ id, kind, button, probe, keeps, doors, buttonWall }`. `button` is the button id, `probe` is the iot-temp device id, `doors` is `"right"` and/or `"bottom"` (walls of that cell), and `buttonWall` is `left`/`right`/`bottom`. A hallway is `{ "hall": true, "doors": [...] }`. Optional `"mapTitle"` (default "Cold rooms"). See the example file.
+- **Temperatures** come from iot-temp's `GET /api/devices` (`IOT_TEMP_URL`), read only. A reading older than `PROBE_STALE_MINUTES` (default 15) shows "— °C, No reading since hh:mm", never the old number. The map reads the external probe (`probe1`). A room with no external probe can set `"sensor": "temperature"` to show the device's own air temperature. A reading iot-temp marks invalid shows as "no reading".
+- **Fonts:** no internet needed. `server/public/fonts/` holds `Inter.woff2` and `SpaceGrotesk.woff2` (free, OFL; keep their licence files beside them). Without them the system font is used.

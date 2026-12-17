@@ -132,6 +132,7 @@ function create({ directus, tablePrefix, sourceName = 'iot-temp', log = () => {}
             }
         }
         if (made) log(`alert ${alert.id}: step ${step.step} delivered to ${made} phone(s)`);
+        else if (!existing.length) log(`alert ${alert.id}: step ${step.step} reached NO phone (its people have no signed-in phone)`);
         return made;
     }
 
@@ -148,6 +149,12 @@ function create({ directus, tablePrefix, sourceName = 'iot-temp', log = () => {}
             await directus.update(T.alerts, open[0].id, { value: fields.value, limit_value: fields.limit_value, message: fields.message });
             return { ok: true, alertId: open[0].id, created: false };
         }
+        const alert = await raise(srcId, fields, dedupe_key, now);
+        return { ok: true, alertId: alert.id, created: true };
+    }
+
+    /** Opens an alert for any source and rings step 1 of its routes. Callers dedupe first. */
+    async function raise(srcId, fields, dedupe_key, now = Date.now()) {
         const startedAt = fields.started_at || new Date(now).toISOString();
         const alert = await directus.create(T.alerts, Object.assign({}, fields, {
             source_id: srcId, status: 'OPEN', started_at: startedAt, dedupe_key,
@@ -156,7 +163,7 @@ function create({ directus, tablePrefix, sourceName = 'iot-temp', log = () => {}
         const steps = routeSteps(await routesFor(fields.level, srcId));
         if (steps.length) await deliverStep(alert, steps[0], now);
         else log(`alert ${alert.id}: no route for ${fields.level}; nobody alerted`);
-        return { ok: true, alertId: alert.id, created: true };
+        return alert;
     }
 
     async function escalate(now = Date.now()) {
@@ -229,7 +236,7 @@ function create({ directus, tablePrefix, sourceName = 'iot-temp', log = () => {}
         return { acks, escalated, cleared };
     }
 
-    return { ingest, escalate, processAcks, clearCheck, staleDevices, tick };
+    return { ingest, raise, escalate, processAcks, clearCheck, staleDevices, tick };
 }
 
 module.exports = { create, alertFromIotTemp, routeSteps, stepsDue, tables, parseUtc };

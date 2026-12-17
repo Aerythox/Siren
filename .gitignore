@@ -37,3 +37,5 @@ node_modules/
 siren-connection*.properties
 # Company settings: one per company, never committed (siren-company.example.json is)
 siren-company.json
+# Button TLS certificate + private key (npm run make-cert): per install, never committed
+tls/

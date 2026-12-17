@@ -49,6 +49,19 @@ object Format {
         if (alert.alsoAlerted.isEmpty()) null
         else "Also alerted: ${alert.alsoAlerted.joinToString(", ")} · nobody has acknowledged yet"
 
+    /** A pressed emergency button: CRITICAL with no reading and no limit. Temperature alarms always have them. */
+    fun isButtonAlarm(alert: Alert): Boolean = alert.level == Level.CRITICAL && alert.value.isNaN() && alert.limit.isNaN()
+
+    /** What ends the alarm after an acknowledge. */
+    fun staysOpen(alert: Alert): String =
+        if (isButtonAlarm(alert)) "The alarm stays open until the button is reset."
+        else "The alert stays open until the reading is back in range."
+
+    /** Heading and text once the alarm has ended. */
+    fun ended(alert: Alert, at: String): Pair<String, String> =
+        if (isButtonAlarm(alert)) "Button reset · $at" to "Alarm ended for everyone."
+        else "Back in range · $at" to "The reading recovered. Alarm stopped for everyone."
+
     /** One-line summary for notifications: "-3.8 °C, limit -5 °C · rising · 6 min". */
     fun summary(alert: Alert, now: Long): String {
         val trend = when (alert.trend) { Trend.RISING -> "rising · "; Trend.FALLING -> "falling · "; Trend.STEADY -> "steady · "; Trend.UNKNOWN -> "" }

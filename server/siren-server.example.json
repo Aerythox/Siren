@@ -7,5 +7,7 @@
   "IOT_TEMP_URL": "http://<iot-temp-host>:8088",
   "SOURCE_NAME": "iot-temp",
   "TICK_MS": 5000,
-  "STALE_MINUTES": 15
+  "STALE_MINUTES": 15,
+  "MAP_KEY": "<long random string; the room map link ends with ?key=this>",
+  "PROBE_STALE_MINUTES": 15
 }

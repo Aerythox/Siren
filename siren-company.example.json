@@ -36,5 +36,51 @@
     "WIEGAND26_LE",
     "UID32_LE",
     "UID32_BE"
+  ],
+  "buttons": {
+    "sourceKey": "alarm-button",
+    "pressTitle": "Emergency button pressed",
+    "pressMessage": "The emergency button at {place} was pressed. Go and check now.", "stuckTitle": "Emergency button needs checking"
+  },
+  "mapTitle": "Cold rooms",
+  "layout": [
+    {
+      "id": "R1",
+      "kind": "Chiller",
+      "button": "freezer-btn-1",
+      "probe": "<iot-temp device id>",
+      "keeps": "0 to 5 °C",
+      "doors": [
+        "right"
+      ],
+      "buttonWall": "right"
+    },
+    {
+      "hall": true,
+      "doors": [
+        "right",
+        "bottom"
+      ]
+    },
+    {
+      "id": "R2",
+      "kind": "Freezer",
+      "button": "freezer-btn-2",
+      "probe": "<iot-temp device id>",
+      "keeps": "below -15 °C",
+      "doors": [],
+      "buttonWall": "left"
+    },
+    {
+      "id": "R3",
+      "kind": "Freezer",
+      "button": "freezer-btn-3",
+      "probe": "<iot-temp device id>",
+      "keeps": "below -15 °C",
+      "doors": [
+        "bottom"
+      ],
+      "buttonWall": "bottom"
+    }
   ]
 }

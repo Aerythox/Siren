@@ -69,6 +69,12 @@ import androidx.lifecycle.lifecycleScope
 import com.vertex.siren.signin.CardTap
 import com.vertex.siren.signin.Session
 import com.vertex.siren.signin.SignInApi
+import com.vertex.siren.rooms.RoomsApi
+import androidx.compose.foundation.layout.Box
+
+const val EXTRA_BUTTON = "com.vertex.siren.BUTTON"
+
+enum class Tab { HOME, WIFI, ROOMS }
 
 private val Red = Color(0xFFB91C1C)
 private val Ink = Color(0xFF1C1917)
@@ -87,12 +93,17 @@ class MainActivity : ComponentActivity() {
     private var nfc by mutableStateOf(CardTap.State.NONE)
     private var cardNumber by mutableStateOf("")
     private var signInMessage by mutableStateOf<SignInMessage>(SignInMessage.None)
+    private var tab by mutableStateOf(Tab.HOME)
+    private var openRoomButton by mutableStateOf<String?>(null) // a room's card, by its button id
+    private var openRoomId by mutableStateOf<String?>(null)
+    private var roomsProblem by mutableStateOf<String?>(null)
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Session.load(this)
+        takeIntent(intent)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Ink)) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFFFAFAF9)) {
@@ -124,7 +135,10 @@ class MainActivity : ComponentActivity() {
                                     "Not connected to the alert server since ${Format.clock((live as LiveStatus.State.Offline).since)}. Siren only rings while connected. Join ${Company.current.networkHint}."
                                 else -> SetupChecks.causeText(first.id)
                             }
-                            HomeScreen(
+                            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                              Box(Modifier.weight(1f)) {
+                                when (tab) {
+                                    Tab.HOME -> HomeScreen(
                                 selfCheckCause = cause,
                                 fixLabel = if (first?.id == StepId.SERVER) "Try again" else "Fix it, then send a test",
                                 people = TestPeople.people(myPhoneReady = cause == null),
@@ -134,11 +148,57 @@ class MainActivity : ComponentActivity() {
                                 signedInAs = who ?: "",
                                 onSignOut = { signOut() },
                             )
+                                    Tab.ROOMS, Tab.WIFI -> RoomsTabs()
+                                }
+                              }
+                              BottomNav(tab) { t -> tab = t; openRoomId = null; openRoomButton = null }
+                            }
                         }
                         null -> Unit
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeIntent(intent)
+    }
+
+    /** The alarm screen opens a button's card (view only) with EXTRA_BUTTON. */
+    private fun takeIntent(i: Intent?) {
+        val key = i?.getStringExtra(EXTRA_BUTTON) ?: return
+        tab = Tab.ROOMS
+        openRoomButton = key
+        openRoomId = null
+    }
+
+    /** Cold rooms and Wi-Fi tabs: refresh every 10 s while shown. */
+    @Composable
+    private fun RoomsTabs() {
+        val state by RoomsApi.state.collectAsState()
+        var now by androidx.compose.runtime.remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                roomsProblem = when (RoomsApi.refresh()) {
+                    is RoomsApi.Result.Ok -> null
+                    RoomsApi.Result.NotAllowed -> "This phone isn't allowed to see rooms. Sign in again."
+                    RoomsApi.Result.NotSetUp -> "Rooms aren't set up on this phone. Ask an admin."
+                    RoomsApi.Result.Unreachable -> "Can't reach the Siren server. Join ${Company.current.networkHint}."
+                }
+                repeat(10) { now = System.currentTimeMillis(); delay(1000) }
+            }
+        }
+        val s = state
+        val room = s?.let { st -> openRoomId?.let { id -> st.rooms.firstOrNull { it.id == id } } ?: st.roomForButton(openRoomButton) }
+        when {
+            tab == Tab.WIFI -> ButtonWifiScreen(s, roomsProblem, now)
+            room != null && s != null -> {
+                BackHandler { openRoomId = null; openRoomButton = null }
+                ButtonCardScreen(room, s, roomsProblem, now, onBack = { openRoomId = null; openRoomButton = null })
+            }
+            else -> RoomsScreen(s, roomsProblem, now, onRoom = { openRoomId = it; openRoomButton = null })
         }
     }
 
