@@ -68,6 +68,86 @@ class RoomsTest {
         assertEquals("— °C", RoomText.temperature(s.rooms[1].temp))
     }
 
+    private fun rowsOf(button: String) = RoomText.rows(
+        (RoomsApi.parse(200, """{"ok":true,"cells":[{"id":"R1","doors":[],"temp":{"state":"ok","value":-18.4},"button":$button}]}""", now) as RoomsApi.Result.Ok).state.rooms[0], now,
+    ).associateBy { it.label }
+
+    @Test fun offlineButtonNeverShowsOldValuesAsCurrent() {
+        val values = """"key":"test-btn-1","lastSeen":"2026-12-15T07:59:00","rssi":-60,"batteryMv":3820,"batteryPct":62"""
+        val r = rowsOf("""{"state":"offline",$values,"onBattery":true}""")
+        assertEquals("Not known while offline", r.getValue("Button").value)
+        assertEquals("Last known: on battery", r.getValue("Power").value)
+        assertEquals("Last known: 62% · 3.82 V", r.getValue("Battery").value)
+        assertEquals("Last known: Good · -60 dBm", r.getValue("Wi-Fi signal").value)
+        for (label in listOf("Button", "Power", "Battery", "Wi-Fi signal")) assertEquals(label, Tone.MUTED, r.getValue(label).tone)
+        assertTrue(r.getValue("Connection").value.startsWith("Offline"))
+        assertEquals("-18.4 °C", r.getValue("Temperature").value) // another device
+        assertEquals("Last known: Mains", rowsOf("""{"state":"offline",$values,"onBattery":false}""").getValue("Power").value)
+
+        val never = rowsOf("""{"state":"offline","key":"test-btn-1"}""")
+        assertEquals("Not measured on this button", never.getValue("Power").value)
+        assertEquals("Not measured on this button", never.getValue("Battery").value)
+        assertEquals("No reading yet", never.getValue("Wi-Fi signal").value)
+    }
+
+    @Test fun pressedButtonThatWentOfflineIsNotOnline() {
+        val r = rowsOf("""{"state":"alarm","status":"OFFLINE","key":"test-btn-1","lastSeen":"2026-12-15T07:59:00","rssi":-60,"onBattery":false}""")
+        assertEquals("Pressed", r.getValue("Button").value)
+        assertTrue(r.getValue("Connection").value.startsWith("Offline"))
+        assertEquals("Last known: Mains", r.getValue("Power").value)
+        val online = rowsOf("""{"state":"alarm","status":"ONLINE","key":"test-btn-1","lastSeen":"2026-12-15T07:59:00","onBattery":false}""")
+        assertTrue(online.getValue("Connection").value.startsWith("Online"))
+        assertEquals("Mains", online.getValue("Power").value)
+    }
+
+    @Test fun buttonNotFoundIsNotNormal() =
+        assertEquals("Not known", rowsOf("""{"state":"unknown","key":"test-btn-9"}""").getValue("Button").value)
+
+    private val company = """
+        {"mapTitle":"TEST rooms","layout":[
+          {"id":"R1","kind":"Freezer","keeps":"below -10 °C","doors":["right"]},
+          {"hall":true,"doors":["right","bottom"]},
+          {"id":"R2","button":"test-btn-2","probe":"test-probe","doors":[]}
+        ]}
+    """.trimIndent()
+
+    @Test fun companyPlanShowsRoomsWithoutTheServer() {
+        val plan = RoomsApi.planFrom(company)!!
+        assertEquals("TEST rooms", plan.title)
+        assertEquals(listOf("R1", "R2"), plan.rooms.map { it.id })
+        assertTrue(plan.cells[1] is Hall)
+        assertNull(RoomsApi.planFrom("{}"))
+        assertNull(RoomsApi.planFrom("{\"layout\":[]}"))
+        assertNull(RoomsApi.planFrom("not json"))
+    }
+
+    @Test fun roomWithoutButtonOrTemperatureIsYellow() {
+        val (r1, r2) = RoomsApi.planFrom(company)!!.rooms
+        assertEquals(Tone.AMBER, RoomText.tone(r1))
+        assertEquals("NOT SET UP", RoomText.short(r1))
+        assertEquals("No button linked · no temperature data", RoomText.note(r1))
+        // It has a button, but nothing was heard from the server: never "OK" or "Normal".
+        assertEquals(Tone.MUTED, RoomText.tone(r2))
+        assertEquals("NO DATA", RoomText.short(r2))
+        assertEquals("No live data", RoomText.rows(r2, now).first { it.label == "Button" }.value)
+        // A live reading or a button means it's in use.
+        val live = (RoomsApi.parse(200, sample, now) as RoomsApi.Result.Ok).state.rooms[0]
+        assertEquals(Tone.MUTED, RoomText.tone(live.copy(button = null)))
+        assertEquals(Tone.AMBER, RoomText.tone(live.copy(button = null, temp = live.temp!!.copy(state = "stale"))))
+        assertEquals("BATTERY", RoomText.short(live))
+    }
+
+    @Test fun serverRoomsWinOverThePlan() {
+        val plan = RoomsApi.planFrom(company)
+        val empty = (RoomsApi.parse(200, "{\"ok\":true,\"title\":\"Rooms\",\"cells\":[]}", now) as RoomsApi.Result.Ok).state
+        val filled = RoomsApi.withPlan(empty, plan)
+        assertEquals(2, filled.rooms.size)
+        assertEquals(now, filled.fetchedAt)
+        val live = (RoomsApi.parse(200, sample, now) as RoomsApi.Result.Ok).state
+        assertEquals(live, RoomsApi.withPlan(live, plan))
+        assertEquals(empty, RoomsApi.withPlan(empty, null))
+    }
+
     @Test fun signalWordsAndBars() {
         assertEquals("Good", RoomText.signalWord(-67))
         assertEquals("Fair", RoomText.signalWord(-68))

@@ -13,15 +13,15 @@ import com.vertex.siren.model.Alert
 import com.vertex.siren.model.Format
 import com.vertex.siren.ui.MainActivity
 
-/** AMBER: a normal high-priority notification. No full screen, no alarm stream, no DND bypass, never a call. */
+/**
+ * AMBER: a normal high-priority notification. No full screen, no alarm stream, no DND bypass, never a call.
+ * One per alert (tag = alert id), so two problems show as two notifications.
+ */
 object AmberNotifier {
     const val NOTIFICATION_ID = 3
 
     fun post(ctx: Context, alert: Alert) {
-        val lines = listOfNotNull(
-            "${Format.reading(alert.value, alert.unit)}, limit ${Format.reading(alert.limit, alert.unit)} · check soon",
-            alert.criticalAbove?.let { "Becomes CRITICAL above ${Format.reading(it, alert.unit)}" },
-        )
+        val lines = Format.amberLines(alert)
         val open = PendingIntent.getActivity(
             ctx, 30, Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -38,11 +38,11 @@ object AmberNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .addAction(0, "I'll check", ActionReceiver.pending(ctx, ActionReceiver.ACTION_AMBER_CHECK))
+            .addAction(0, "I'll check", ActionReceiver.pending(ctx, ActionReceiver.ACTION_AMBER_CHECK, alert.id))
             .addAction(0, "Open", open)
             .build()
         try {
-            NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, n)
+            NotificationManagerCompat.from(ctx).notify(alert.id, NOTIFICATION_ID, n)
         } catch (e: SecurityException) {
             Log.w("SirenAmber", "Notifications not allowed", e)
         }

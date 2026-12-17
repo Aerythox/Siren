@@ -20,7 +20,7 @@ Owner: Moe. Status: created in the shared Directus 2026-12-14. Tables use the co
 | `iot_siren_people` | Who can receive alerts | id, display_name, active, cardholder_id (optional link to the access system) |
 | `iot_siren_contacts` | How to reach them (sensitive) | id, person_id → people, channel PUSH/EMAIL, address, verified, active |
 | `iot_siren_devices` | Phones running Siren | id, person_id → people, directus_user (one per phone), platform, app_version, last_seen_at, dnd_override_granted |
-| `iot_siren_routes` | Who gets which alert | id, source_id (empty = all), level, person_id, channels (list), order (1 = first), delay_minutes (escalate if not acknowledged) |
+| `iot_siren_routes` | Who gets which alert | id, source_id (empty = all), level, person_id, channels (list), step (1 = first), enabled, delay_minutes (escalate if not acknowledged) |
 | `iot_siren_deliveries` | Every send attempt | id, alert_id → alerts, person_id, device_id → devices (empty for email), channel PUSH/ALARM/EMAIL, step (escalation order reached), status QUEUED/SENT/DELIVERED/FAILED/SUPPRESSED, provider_ref, error (no addresses), attempted_at |
 | `iot_siren_acknowledgements` | Who responded | id, alert_id → alerts, person_id (set by server), user_created (auto), via (APP/DASHBOARD), acknowledged_at, note |
 

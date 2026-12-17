@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import com.vertex.siren.amber.AmberNotifier
@@ -63,8 +64,8 @@ class TestAlarmReceiver : BroadcastReceiver() {
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_ACK -> AlarmController.acknowledge()
-            ACTION_AMBER_CHECK -> NotificationManagerCompat.from(ctx).cancel(AmberNotifier.NOTIFICATION_ID)
+            ACTION_ACK -> AlarmController.acknowledge(alertId = intent.data?.schemeSpecificPart)
+            ACTION_AMBER_CHECK -> NotificationManagerCompat.from(ctx).cancel(intent.data?.schemeSpecificPart, AmberNotifier.NOTIFICATION_ID)
         }
     }
 
@@ -72,9 +73,10 @@ class ActionReceiver : BroadcastReceiver() {
         const val ACTION_ACK = "com.vertex.siren.ACK"
         const val ACTION_AMBER_CHECK = "com.vertex.siren.AMBER_CHECK"
 
-        fun pending(ctx: Context, action: String): PendingIntent = PendingIntent.getBroadcast(
+        /** The alert id is in the data, so each alert's button is its own and can't act on another alert. */
+        fun pending(ctx: Context, action: String, alertId: String): PendingIntent = PendingIntent.getBroadcast(
             ctx, action.hashCode(),
-            Intent(ctx, ActionReceiver::class.java).setAction(action),
+            Intent(ctx, ActionReceiver::class.java).setAction(action).setData(Uri.fromParts("siren", alertId, null)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }

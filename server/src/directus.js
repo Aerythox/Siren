@@ -1,12 +1,13 @@
 'use strict';
 // Minimal Directus REST client (items API). Uses the server role's token.
-function client({ url, token, fetchImpl = fetch }) {
+function client({ url, token, fetchImpl = fetch, timeoutMs = 10_000 }) {
     if (!url) throw new Error('DIRECTUS_URL is not set');
     async function call(method, p, body) {
         const res = await fetchImpl(url + p, {
             method,
             headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}),
             body: body === undefined ? undefined : JSON.stringify(body),
+            signal: AbortSignal.timeout(timeoutMs), // a hung Directus must not freeze escalation
         });
         const text = await res.text();
         if (!res.ok) {

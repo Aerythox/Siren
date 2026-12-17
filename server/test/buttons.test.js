@@ -28,8 +28,8 @@ async function setup(t, { allowBench = false, settings } = {}) {
     const src = fd.seed(P + 'sources', { source_key: 'alarm-button', name: 'Alarm button', kind: 'button', enabled: true });
     const ana = fd.seed(P + 'people', { display_name: 'Ana', active: true });
     fd.seed(P + 'devices', { person_id: ana.id, directus_user: 'user-ana' });
-    fd.seed(P + 'routes', { source_id: src.id, level: 'CRITICAL', person_id: ana.id, channels: ['ALARM'], order: 1, delay_minutes: 5 });
-    fd.seed(P + 'routes', { source_id: src.id, level: 'AMBER', person_id: ana.id, channels: ['PUSH'], order: 1, delay_minutes: 0 });
+    fd.seed(P + 'routes', { source_id: src.id, level: 'CRITICAL', person_id: ana.id, channels: ['ALARM'], step: 1, delay_minutes: 5 });
+    fd.seed(P + 'routes', { source_id: src.id, level: 'AMBER', person_id: ana.id, channels: ['PUSH'], step: 1, delay_minutes: 0 });
     const btn = fd.seed(P + 'source_devices', {
         source_id: src.id, device_key: 'test-btn-1', place: 'TEST cold room', key_hash: buttons.sha256(KEY),
         offline_after_seconds: 180, status: 'OFFLINE', enabled: true, last_seen_at: null,
@@ -338,4 +338,81 @@ test('stuck button: AMBER after its alarm is cleared, no re-ring on a restart, c
     assert.equal(stuck().filter(a => a.status === 'OPEN').length, 0);
     await send(9, { type: 'press', event: '3-1', contact: 'PRESSED', held_at_boot: true });
     assert.equal(rings(), 3); // held at start, but nothing known about it: ring, to be safe
+});
+
+// ---- review of 17 Dec: cases where a real press could ring nobody, or a warning could be wrong
+const criticals = (fd) => alerts(fd).filter(a => a.level === 'CRITICAL');
+const alarms = (fd) => deliveries(fd).filter(d => d.channel === 'ALARM').length;
+
+test('a wiped or replaced board reuses old event numbers: its press still rings', async (t) => {
+    const { fd, b, msg } = await setup(t);
+    const press = (now) => b.handle(KEY, msg({ type: 'press', event: '1-1', contact: 'PRESSED' }), now);
+    await press(T0);
+    criticals(fd)[0].status = 'CLEARED';
+    assert.equal((await press(T0 + 5000)).body.alertId, criticals(fd)[0].id); // a late retry of the same press
+    assert.equal(alarms(fd), 1);
+    const r = await press(T0 + 30 * 24 * 60 * MIN); // a month later, new board, same number
+    assert.equal(criticals(fd).length, 2);
+    assert.equal(r.body.alertId, criticals(fd)[1].id);
+    assert.equal(alarms(fd), 2);
+});
+
+test('pressed again after someone acknowledged (the reset never got through): rings again', async (t) => {
+    const { fd, b, msg } = await setup(t);
+    await b.handle(KEY, msg({ type: 'press', event: '1-1', contact: 'PRESSED' }), T0);
+    criticals(fd)[0].status = 'ACKNOWLEDGED';
+    await b.handle(KEY, msg({ type: 'press', event: '2-1', contact: 'PRESSED', held_at_boot: true }), T0 + MIN);
+    assert.equal(alarms(fd), 1); // only a restart while still held
+    await b.handle(KEY, msg({ type: 'press', event: '2-2', contact: 'PRESSED' }), T0 + 20 * MIN);
+    assert.equal(alarms(fd), 2);
+    assert.deepEqual(criticals(fd).map(a => a.status), ['CLEARED', 'OPEN']);
+});
+
+test('a press rings even when the button status cannot be saved', async (t) => {
+    const { fd, b, msg } = await setup(t);
+    fd.failPatch = (c) => c === P + 'source_devices';
+    const r = await b.handle(KEY, msg({ type: 'press', event: '1-1', contact: 'PRESSED' }), T0);
+    assert.equal(r.code, 200);
+    assert.equal(alarms(fd), 1);
+});
+
+test('silence while the server was off is not the button\'s: no false offline warning', async (t) => {
+    const { fd, b, msg } = await setup(t);
+    await b.handle(KEY, msg(), T0);
+    const started = T0 + 600 * MIN;
+    assert.equal(await b.sweepOffline(started + 5000, { watchingSince: started }), 0);
+    assert.equal(await b.sweepOffline(started + 179_000, { watchingSince: started }), 0);
+    assert.equal(await b.sweepOffline(started + 181_000, { watchingSince: started }), 1); // still silent: now it counts
+    assert.equal(alerts(fd).length, 1);
+});
+
+test('an offline warning that could not be saved is raised at the next sweep', async (t) => {
+    const { fd, b, btn, msg } = await setup(t);
+    await b.handle(KEY, msg(), T0);
+    fd.failNext = (c) => c === P + 'alerts';
+    await assert.rejects(b.sweepOffline(T0 + 4 * MIN));
+    assert.notEqual(btn.status, 'OFFLINE');
+    fd.failNext = null;
+    assert.equal(await b.sweepOffline(T0 + 4 * MIN + 5000), 1);
+    assert.equal(alerts(fd).length, 1);
+});
+
+test('a retry that arrives while the first press is still being saved opens one alert, not two', async (t) => {
+    const { fd, b, msg } = await setup(t);
+    const m = msg({ type: 'press', event: '9-1', contact: 'PRESSED' });
+    const [x, y] = await Promise.all([b.handle(KEY, m, T0), b.handle(KEY, m, T0 + 1)]);
+    assert.equal(x.body.alertId, y.body.alertId);
+    assert.equal(alerts(fd).length, 1);
+});
+
+test('an offline warning left open by a failed save is cleared at the next check-in', async (t) => {
+    const { fd, b, btn, msg } = await setup(t);
+    await b.handle(KEY, msg(), T0);
+    fd.failPatch = (c, id, body) => body.status === 'OFFLINE';
+    await assert.rejects(b.sweepOffline(T0 + 4 * MIN));
+    fd.failPatch = null;
+    assert.equal(alerts(fd)[0].status, 'OPEN');
+    assert.equal(btn.status, 'ONLINE');
+    await b.handle(KEY, msg({ event: '1-2' }), T0 + 5 * MIN);
+    assert.equal(alerts(fd)[0].status, 'CLEARED');
 });

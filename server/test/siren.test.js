@@ -6,7 +6,7 @@ const F = require(path.join(__dirname, '..', '..', '..', 'Agents', 'Tools', 'tes
 const { fakeDirectus } = require('./fake-directus');
 const { client } = require('../src/directus');
 const siren = require('../src/siren');
-const { start } = require('../src/server');
+const { start, iotTempActive } = require('../src/server');
 
 const MIN = 60_000;
 const P = 'acme_siren_'; // made-up company prefix (siren-company.example.json)
@@ -33,9 +33,9 @@ async function setup(t, { fetchActive = null } = {}) {
     const anaPhone = fd.seed(P + 'devices', { person_id: ana.id, directus_user: 'user-ana', last_seen_at: new Date(T0).toISOString() });
     const benPhone = fd.seed(P + 'devices', { person_id: ben.id, directus_user: 'user-ben', last_seen_at: new Date(T0 - 60 * MIN).toISOString() });
     fd.seed(P + 'devices', { person_id: eve.id, directus_user: 'user-eve' });
-    fd.seed(P + 'routes', { source_id: null, level: 'CRITICAL', person_id: ana.id, channels: ['PUSH'], order: 1, delay_minutes: 5 });
-    fd.seed(P + 'routes', { source_id: null, level: 'CRITICAL', person_id: ben.id, channels: ['PUSH'], order: 2, delay_minutes: 5 });
-    fd.seed(P + 'routes', { source_id: null, level: 'AMBER', person_id: ana.id, channels: ['PUSH'], order: 1, delay_minutes: 0 });
+    fd.seed(P + 'routes', { source_id: null, level: 'CRITICAL', person_id: ana.id, channels: ['PUSH'], step: 1, delay_minutes: 5 });
+    fd.seed(P + 'routes', { source_id: null, level: 'CRITICAL', person_id: ben.id, channels: ['PUSH'], step: 2, delay_minutes: 5 });
+    fd.seed(P + 'routes', { source_id: null, level: 'AMBER', person_id: ana.id, channels: ['PUSH'], step: 1, delay_minutes: 0 });
     const directus = client({ url: fd.url, token: 'test-server-token' });
     const core = siren.create({ directus, tablePrefix: P, fetchActive, log: () => {} });
     return { fd, core, guard, ana, ben, anaPhone, benPhone, setNow: (n) => { now = n; } };
@@ -79,7 +79,7 @@ test('pure helpers: plain titles, steps and due times', () => {
     assert.equal(siren.alertFromIotTemp(payload({ severity: 'WARNING', value: -8.6, threshold: -10 })).title, 'Freezer 2 is getting warm');
     assert.equal(siren.alertFromIotTemp(payload({ value: -30, threshold: -25 })).title, 'Freezer 2 is too cold');
     assert.equal(siren.alertFromIotTemp({ type: 'other' }), null);
-    const steps = siren.routeSteps([{ order: 2, delay_minutes: 5 }, { order: 1, delay_minutes: 5 }, { order: 1, delay_minutes: 3 }]);
+    const steps = siren.routeSteps([{ step: 2, delay_minutes: 5 }, { step: 1, delay_minutes: 5 }, { step: 1, delay_minutes: 3 }]);
     assert.deepEqual(steps.map(s => [s.step, s.order, s.delayMinutes, s.routes.length]), [[1, 1, 5, 2], [2, 2, 5, 1]]);
     assert.equal(siren.stepsDue(steps, 0, 0), 1);
     assert.equal(siren.stepsDue(steps, 0, 5 * MIN - 1), 1);
@@ -187,4 +187,100 @@ test('HTTP: iot-temp webhook needs the key; nothing leaves the machine', async (
     assert.equal((await ok.json()).created, true);
     assert.equal((await fetch(`http://127.0.0.1:${srv.port}/health`)).status, 200);
     assert.deepEqual(guard.blocked, []);
+});
+
+// ---- review of 17 Dec
+test('the same incident after it was cleared opens a new alert (unique dedupe_key)', async (t) => {
+    const { fd, core } = await setup(t);
+    await core.ingest(payload());
+    fd.table(P + 'alerts')[0].status = 'CLEARED';
+    const r = await core.ingest(payload(), T0 + MIN);
+    assert.equal(r.created, true);
+    assert.equal(fd.table(P + 'alerts').length, 2);
+    assert.equal(fd.table(P + 'deliveries').length, 2);
+});
+
+test('a delivery that fails is retried on the next tick, for AMBER too', async (t) => {
+    const { fd, core } = await setup(t);
+    fd.failNext = (c) => c === P + 'deliveries';
+    await core.ingest(payload({ severity: 'WARNING' }));
+    assert.equal(fd.table(P + 'alerts')[0].level, 'AMBER');
+    assert.equal(fd.table(P + 'deliveries').length, 0);
+    await assert.rejects(core.tick(T0 + 5000));
+    fd.failNext = null;
+    await core.tick(T0 + 10_000);
+    await core.tick(T0 + 15_000);
+    assert.equal(fd.table(P + 'deliveries').length, 1);
+});
+
+test('one acknowledgement that cannot be saved never stops escalation, and is tried again', async (t) => {
+    const { fd, core } = await setup(t);
+    await core.ingest(payload());
+    await core.ingest(payload({ incidentId: 'inc-2', deviceName: 'Freezer 3' }));
+    const [a1, a2] = fd.table(P + 'alerts');
+    await ackAs(fd, 'phone-ana-token', a1.id);
+    fd.failPatch = (c, id) => c === P + 'alerts' && id === a1.id;
+    await assert.rejects(core.tick(T0 + 5 * MIN));
+    assert.ok(fd.table(P + 'deliveries').some(d => d.alert_id === a2.id && d.step === 2)); // still escalated
+    assert.equal(a1.status, 'OPEN');
+    fd.failPatch = null;
+    await core.tick(T0 + 6 * MIN);
+    assert.equal(a1.status, 'ACKNOWLEDGED');
+});
+
+test('HTTP: a malformed address gets a 400 and does not stop the server', async (t) => {
+    const fd = await fakeDirectus();
+    const guard = F.installNetGuard({ map: {} });
+    const srv = await start({ tablePrefix: P, port: 0, host: '127.0.0.1', directusUrl: fd.url, directusToken: 'test-server-token', ingestKey: 'k', sourceName: 'iot-temp', tickMs: 0 },
+        { log: () => {}, fetchActive: null });
+    t.after(async () => { await srv.close(); guard.restore(); await fd.close(); });
+    const raw = await new Promise((resolve, reject) => {
+        const s = require('net').connect(srv.port, '127.0.0.1', () => s.write('GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'));
+        let d = ''; s.on('data', c => { d += c; }); s.on('end', () => resolve(d)); s.on('error', reject);
+    });
+    assert.match(raw, /^HTTP\/1\.1 400/);
+    assert.equal((await fetch(`http://127.0.0.1:${srv.port}/health`)).status, 200);
+});
+
+test('routes: the step column decides the order; switched-off routes and people are not alerted', async (t) => {
+    const { fd, core, ana, ben } = await setup(t);
+    assert.deepEqual(siren.routeSteps([{ step: 2, enabled: false }, { step: 1 }]).map(s => s.order), [1]);
+    ana.active = false;
+    await core.ingest(payload());
+    await core.tick(T0 + 5 * MIN);
+    assert.deepEqual(fd.table(P + 'deliveries').map(d => d.person_id), [ben.id]);
+});
+
+test('an alert that arrives while iot-temp is being asked is not taken for one that ended', async (t) => {
+    let core = null;
+    const s = await setup(t, { fetchActive: async () => { await core.ingest(payload({ incidentId: 'inc-new' })); return new Set(['inc-1']); } });
+    core = s.core;
+    await core.ingest(payload());
+    assert.equal(await core.clearCheck(), 0);
+    assert.deepEqual(s.fd.table(P + 'alerts').map(a => a.status), ['OPEN', 'OPEN']);
+    const odd = iotTempActive('http://x', async () => ({ ok: true, json: async () => ({}) }));
+    await assert.rejects(odd(), /no alerts list/);
+});
+
+test('a temperature alert that could not be saved is kept and rings on the next tick', async (t) => {
+    const { fd, core } = await setup(t);
+    fd.failNext = (c) => c === P + 'alerts';
+    assert.deepEqual(await core.ingestOrKeep(payload()), { ok: true, queued: true });
+    fd.failNext = null;
+    await core.tick(T0 + 5000);
+    await core.tick(T0 + 10_000);
+    assert.equal(fd.table(P + 'alerts').length, 1);
+    assert.equal(fd.table(P + 'deliveries').length, 1);
+});
+
+test('alert text fits its columns, and a missing reading is empty, not 0', () => {
+    const a = siren.alertFromIotTemp(payload({ deviceName: 'x'.repeat(300), zone: 'z'.repeat(300), value: null, threshold: null }));
+    assert.ok(a.title.length <= 160 && a.place.length <= 100);
+    assert.equal(a.value, null);
+    assert.equal(a.limit_value, null);
+});
+
+test('counts the phones that could ring now', async (t) => {
+    const { core } = await setup(t);
+    assert.deepEqual(await core.phones(T0 + MIN), { signedIn: 3, reachable: 1 });
 });

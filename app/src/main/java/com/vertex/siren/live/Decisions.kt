@@ -13,7 +13,7 @@ object Decisions {
 
     /**
      * Incoming deliveries (live or a reconnect's catch-up) -> actions.
-     * - CRITICAL/ALARM rings while the alert is OPEN, unless it's already ringing here or this phone
+     * - CRITICAL/ALARM rings while the alert is OPEN, unless it's already ringing or waiting here or this phone
      *   already acknowledged it. Deliberately NOT "once per delivery": if Android killed Siren mid-alarm,
      *   the catch-up after reconnect must ring again, since nobody has acknowledged.
      * - AMBER/PUSH notifies once per delivery id.
@@ -22,7 +22,7 @@ object Decisions {
     fun forDeliveries(
         rows: List<LiveProtocol.Delivery>,
         handled: Set<String>,
-        ringingAlertId: String?,
+        ringing: Set<String>,
         ackedHere: Set<String>,
     ): List<Action> {
         val out = mutableListOf<Action>()
@@ -32,7 +32,7 @@ object Decisions {
             if (a.status != Status.OPEN || a.id in alertsSeen) continue
             val critical = a.level == Level.CRITICAL && d.channel == "ALARM"
             if (critical) {
-                if (a.id == ringingAlertId || a.id in ackedHere) continue
+                if (a.id in ringing || a.id in ackedHere) continue
                 alertsSeen += a.id
                 out += Action.Ring(d)
             } else {
@@ -44,7 +44,7 @@ object Decisions {
         return out
     }
 
-    /** Alert status updates -> stop the alarm here when the ringing alert is acknowledged or cleared. */
-    fun forAlerts(rows: List<LiveProtocol.AlertStatus>, ringingAlertId: String?): List<Action> =
-        rows.filter { it.id == ringingAlertId && it.status != Status.OPEN }.map { Action.Stop(it.id, it.status) }
+    /** Alert status updates -> stop the alarm here when a ringing or waiting alert is acknowledged or cleared. */
+    fun forAlerts(rows: List<LiveProtocol.AlertStatus>, ringing: Set<String>): List<Action> =
+        rows.filter { it.id in ringing && it.status != Status.OPEN }.map { Action.Stop(it.id, it.status) }
 }

@@ -23,6 +23,7 @@ class AlarmActivity : ComponentActivity() {
         showOverLockScreen()
         setContent {
             val ringing by AlarmController.state.collectAsState()
+            val waiting by AlarmController.waiting.collectAsState()
             LaunchedEffect(ringing == null) { if (ringing == null) finish() }
             val rooms by RoomsApi.state.collectAsState()
             LaunchedEffect(Unit) { RoomsApi.refresh() } // so a button alarm can link to its card
@@ -30,7 +31,8 @@ class AlarmActivity : ComponentActivity() {
                 val buttonKey = r.alert.sourceRef.takeIf { rooms?.roomForButton(it) != null }
                 AlarmScreen(
                     ringing = r,
-                    onAcknowledge = { AlarmController.acknowledge() },
+                    waiting = waiting,
+                    onAcknowledge = { AlarmController.acknowledge(alertId = r.alert.id) },
                     onSilence = { AlarmController.silence() },
                     onUnlock = { requestUnlock() },
                     onClose = { AlarmController.dismiss(); finish() },

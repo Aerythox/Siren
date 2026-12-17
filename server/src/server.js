@@ -35,10 +35,11 @@ function safeEqual(a, b) {
 /** iot-temp's currently active alert ids (its GET /api/alerts). */
 function iotTempActive(baseUrl, fetchImpl = fetch) {
     return async () => {
-        const res = await fetchImpl(baseUrl + '/api/alerts');
+        const res = await fetchImpl(baseUrl + '/api/alerts', { signal: AbortSignal.timeout(10_000) });
         if (!res.ok) throw new Error(`iot-temp /api/alerts -> HTTP ${res.status}`);
         const body = await res.json();
-        return new Set((body.alerts || []).map(a => String(a.id)));
+        if (!body || !Array.isArray(body.alerts)) throw new Error('iot-temp /api/alerts: no alerts list'); // never "all clear"
+        return new Set(body.alerts.map(a => String(a.id)));
     };
 }
 
@@ -78,13 +79,18 @@ function start(cfg = load(), deps = {}) {
     };
     let lastTick = null;
     let lastError = null;
+    let phones = null; // { signedIn, reachable }, refreshed every minute
+    let phonesAt = 0;
+    const startedAt = Date.now();
 
     const handler = async (req, res) => {
-        const url = new URL(req.url, 'http://local');
         const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+        let url;
+        try { url = new URL(req.url, 'http://local'); } catch { return send(400, { error: 'bad address' }); } // e.g. "GET //"
         try {
             if (req.method === 'GET' && url.pathname === '/health') {
-                return send(200, { ok: !lastError, lastTick, lastError });
+                const stuck = cfg.tickMs > 0 && Date.now() - (lastTick ? Date.parse(lastTick) : startedAt) > 60_000 + 4 * cfg.tickMs;
+                return send(200, { ok: !lastError && !stuck, lastTick, lastError, phones });
             }
             if (req.method === 'GET' && (url.pathname === '/map/state' || MAP_FILES[url.pathname])) {
                 // Off until MAP_KEY is set: the map names who is responding to an alarm.
@@ -114,7 +120,7 @@ function start(cfg = load(), deps = {}) {
                 for await (const chunk of req) { raw += chunk; if (raw.length > 64 * 1024) return send(413, { error: 'too large' }); }
                 let payload;
                 try { payload = JSON.parse(raw); } catch { return send(400, { error: 'bad json' }); }
-                const r = await core.ingest(payload);
+                const r = await core.ingestOrKeep(payload);
                 return send(r.ok ? 200 : 400, r);
             }
             if (req.method === 'POST' && (url.pathname === '/auth/card' || url.pathname === '/auth/signout')) {
@@ -149,7 +155,7 @@ function start(cfg = load(), deps = {}) {
             send(404, { error: 'not found' });
         } catch (e) {
             log(`request failed: ${e.message}`);
-            send(502, { error: 'directus unavailable' });
+            if (!res.headersSent && !res.destroyed) send(502, { error: 'directus unavailable' });
         }
     };
     const server = http.createServer(handler);
@@ -166,12 +172,30 @@ function start(cfg = load(), deps = {}) {
 
     let timer = null;
     let running = false;
+    // Buttons can only be called offline for silence while this server was awake and could save check-ins.
+    let watchingSince = Date.now();
+    let lastLoop = Date.now();
     const loop = async () => {
+        const now = Date.now();
+        if (now - lastLoop > Math.max(30_000, 4 * cfg.tickMs)) { log('the computer slept or stalled; waiting for buttons to check in again'); watchingSince = now; }
+        lastLoop = now;
         if (running) return;
         running = true;
-        try { await core.tick(); await buttons.sweepOffline(); lastTick = new Date().toISOString(); lastError = null; }
-        catch (e) { lastError = e.message; log(`tick failed: ${e.message}`); }
-        finally { running = false; }
+        const errors = [];
+        try { await core.tick(); } catch (e) { errors.push(e.message); }
+        try { await buttons.sweepOffline(Date.now(), { watchingSince }); }
+        catch (e) { errors.push(e.message); watchingSince = Date.now(); }
+        if (now - phonesAt >= 60_000) {
+            try {
+                const p = await core.phones();
+                if (!p.reachable && (!phones || phones.reachable)) log(`WARNING: no phone is connected (${p.signedIn} signed in): an alarm would ring nobody`);
+                if (p.reachable && phones && !phones.reachable) log('a phone is connected again');
+                phones = p; phonesAt = now;
+            } catch (e) { errors.push(e.message); }
+        }
+        running = false;
+        if (errors.length) { const m = errors.join('; '); if (m !== lastError) log(`tick failed: ${m}`); lastError = m; }
+        else { if (lastError) log('tick OK again'); lastTick = new Date().toISOString(); lastError = null; }
     };
     const listen = (srv, port) => new Promise((resolve, reject) => {
         srv.once('error', reject);

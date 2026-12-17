@@ -33,6 +33,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -57,10 +59,15 @@ class SirenService : Service() {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)   // WebSocket: Directus pings every 30 s
         .build()
+    /** REST calls need an end: with the socket's client one hung reply would hold back every later acknowledgement. */
+    private val restHttp = http.newBuilder()
+        .readTimeout(15, TimeUnit.SECONDS).writeTimeout(15, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
+    private val sendingAcks = Mutex()
     private var socket: WebSocket? = null
     private var connectJob: Job? = null
     private var attempt = 0
-    private var lastMessageAt = 0L
+    @Volatile private var lastMessageAt = 0L
+    private var network: Network? = null
     private var deviceId: String? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -108,6 +115,7 @@ class SirenService : Service() {
 
     private fun connect() {
         socket?.cancel()
+        lastMessageAt = System.currentTimeMillis()
         LiveStatus.set(
             (LiveStatus.state.value as? LiveStatus.State.Offline) ?: LiveStatus.State.Connecting
         )
@@ -115,24 +123,29 @@ class SirenService : Service() {
         socket = http.newWebSocket(Request.Builder().url(wsUrl).build(), Listener())
     }
 
+    /** Callbacks arrive on OkHttp's threads. Whether the socket is still ours is checked on the main thread, where it changes. */
     private inner class Listener : WebSocketListener() {
+        private fun ifCurrent(ws: WebSocket, f: () -> Unit) { scope.launch { if (ws === socket) f() } }
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            lastMessageAt = System.currentTimeMillis()
             webSocket.send(LiveProtocol.auth(BuildConfig.DIRECTUS_TOKEN))
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            lastMessageAt = System.currentTimeMillis()
-            scope.launch { handle(webSocket, LiveProtocol.parse(text, company.sourceLabel)) }
+            val e = LiveProtocol.parse(text, company.sourceLabel)
+            ifCurrent(webSocket) { lastMessageAt = System.currentTimeMillis(); handle(webSocket, e) }
         }
 
+        /** The server is closing: answer, so onClosed comes now and not after the 90 s watchdog. */
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            if (webSocket === socket) scope.launch { scheduleReconnect("closed") }
+            ifCurrent(webSocket) { scheduleReconnect("closed") }
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             Log.w(TAG, "connection failed: ${t.javaClass.simpleName}")
-            if (webSocket === socket) scope.launch { scheduleReconnect("unreachable") }
+            ifCurrent(webSocket) { scheduleReconnect("unreachable") }
         }
     }
 
@@ -143,7 +156,7 @@ class SirenService : Service() {
                 // so a refused subscription never shows as "Siren is on".
                 ws.send(LiveProtocol.subscribeDeliveries(company.tablePrefix))
                 ws.send(LiveProtocol.subscribeAlerts(company.tablePrefix))
-                scope.launch { flushAcks(); checkIn() }
+                scope.launch { checkIn() }
             }
             is LiveProtocol.Event.AuthFailed -> {
                 Log.w(TAG, "auth failed: ${e.reason}")
@@ -155,6 +168,7 @@ class SirenService : Service() {
                 if (LiveStatus.state.value !is LiveStatus.State.Connected) {
                     attempt = 0
                     LiveStatus.set(LiveStatus.State.Connected(System.currentTimeMillis()))
+                    scope.launch { flushAcks() }
                 }
                 onDeliveries(e.rows)
             }
@@ -170,8 +184,7 @@ class SirenService : Service() {
     }
 
     private fun onDeliveries(rows: List<LiveProtocol.Delivery>) {
-        val ringing = AlarmController.state.value?.takeIf { !it.isAcknowledged }?.alert?.id
-        val actions = Decisions.forDeliveries(rows, Handled.all(this), ringing, AckQueue.ackedHere(this))
+        val actions = Decisions.forDeliveries(rows, Handled.all(this), AlarmController.openIds(), AckQueue.ackedHere(this) + AlarmController.ackedNow())
         Handled.add(this, rows.map { it.id })
         for (a in actions) when (a) {
             is Decisions.Action.Ring -> AlarmController.start(this, a.delivery.alert!!)
@@ -181,29 +194,38 @@ class SirenService : Service() {
     }
 
     private fun onAlerts(rows: List<LiveProtocol.AlertStatus>) {
-        val ringing = AlarmController.state.value?.takeIf { !it.isAcknowledged }?.alert?.id
-        for (a in Decisions.forAlerts(rows, ringing)) if (a is Decisions.Action.Stop) {
+        for (a in Decisions.forAlerts(rows, AlarmController.openIds())) if (a is Decisions.Action.Stop) {
             AlarmController.stopRemote(a.alertId, cleared = a.status == Status.CLEARED)
         }
+        removeNotifications(rows.filter { it.status != Status.OPEN }.map { it.id }.toSet())
+    }
+
+    /** An alert that is over takes its AMBER (or fallback alarm) notification with it. */
+    private fun removeNotifications(alertIds: Set<String>) {
+        val nm = getSystemService(NotificationManager::class.java)
+        for (n in nm.activeNotifications) if (n.tag != null && n.tag in alertIds) nm.cancel(n.tag, n.id)
     }
 
     // ---- acknowledgements, check-ins, watchdog -------------------------------------------
 
     /** When this phone acknowledges a server alert, queue it and send it (retried until it lands). */
     private suspend fun watchAcks() {
-        AlarmController.state.collectLatest { r ->
-            if (r != null && r.end == AlarmController.End.ACK_HERE && !r.alert.id.startsWith("test-")) {
-                AckQueue.add(this, r.alert.id)
-                flushAcks()
-            }
+        for (id in AlarmController.acks) {
+            AckQueue.add(this, id)
+            removeNotifications(setOf(id))
+            scope.launch { flushAcks() } // not waited for: the next acknowledgement must be saved at once too
         }
     }
 
     private suspend fun flushAcks() {
-        if (LiveStatus.state.value !is LiveStatus.State.Connected) return
-        for (id in AckQueue.all(this)) {
-            val body = JsonObject().apply { addProperty("alert_id", id); addProperty("via", "APP"); add("note", null) }
-            if (rest("POST", "/items/" + company.table("acknowledgements"), body.toString()) != null) AckQueue.remove(this, id)
+        if (!LiveStatus.configured()) return
+        sendingAcks.withLock {
+            for (id in AckQueue.all(this)) {
+                val body = JsonObject().apply { addProperty("alert_id", id); addProperty("via", "APP"); add("note", null) }
+                val r = send("POST", "/items/" + company.table("acknowledgements"), body.toString())
+                // 400: the alert no longer exists, so trying again can't help. Anything else is retried.
+                if (r.ok || r.code == 400) AckQueue.remove(this, id)
+            }
         }
     }
 
@@ -239,24 +261,32 @@ class SirenService : Service() {
     private suspend fun watchdog() {
         while (scope.isActive) {
             delay(15_000)
-            if (LiveStatus.state.value is LiveStatus.State.Connected && System.currentTimeMillis() - lastMessageAt > 90_000) {
+            if (AckQueue.all(this).isNotEmpty() && !sendingAcks.isLocked) scope.launch { flushAcks() }
+            // Also while connecting: a server that accepts but never answers must not hold us forever.
+            if (socket != null && System.currentTimeMillis() - lastMessageAt > 90_000) {
                 socket?.cancel()
                 scheduleReconnect("no answer")
             }
         }
     }
 
-    private suspend fun rest(method: String, path: String, json: String?): String? = withContext(Dispatchers.IO) {
+    private class Reply(val code: Int, val body: String) { val ok get() = code in 200..299 }
+
+    /** The reply's text, or null if it didn't work. */
+    private suspend fun rest(method: String, path: String, json: String?): String? = send(method, path, json).takeIf { it.ok }?.body
+
+    /** code 0 = no answer. */
+    private suspend fun send(method: String, path: String, json: String?): Reply = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder()
                 .url(BuildConfig.DIRECTUS_URL.trimEnd('/') + path)
                 .header("Authorization", "Bearer " + BuildConfig.DIRECTUS_TOKEN)
                 .method(method, json?.toRequestBody("application/json".toMediaType()))
                 .build()
-            http.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() ?: "" else null }
+            restHttp.newCall(req).execute().use { r -> Reply(r.code, r.body?.string() ?: "") }
         } catch (e: Exception) {
             Log.w(TAG, "$method ${path.substringBefore('?')} failed: ${e.javaClass.simpleName}")
-            null
+            Reply(0, "")
         }
     }
 
@@ -264,7 +294,12 @@ class SirenService : Service() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                scope.launch { if (LiveStatus.state.value !is LiveStatus.State.Connected && LiveStatus.configured()) reconnectNow() }
+                scope.launch {
+                    // Moved to another network: the old connection is dead even if it doesn't know yet.
+                    val moved = this@SirenService.network.let { it != null && it != network }
+                    this@SirenService.network = network
+                    if (LiveStatus.configured() && (moved || LiveStatus.state.value !is LiveStatus.State.Connected)) reconnectNow()
+                }
             }
         }
         cm.registerDefaultNetworkCallback(cb)

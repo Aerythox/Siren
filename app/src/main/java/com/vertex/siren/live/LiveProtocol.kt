@@ -45,6 +45,8 @@ object LiveProtocol {
     private fun subscribe(uid: String, collection: String, fields: List<String>, filter: String?): String {
         val query = JsonObject().apply {
             add("fields", JsonArray().also { a -> fields.forEach { a.add(it) } })
+            // Newest first: Directus sends at most 100 rows, and by default those are the OLDEST.
+            add("sort", JsonArray().also { it.add("-id") })
             if (filter != null) add("filter", JsonParser.parseString(filter))
         }
         return JsonObject().apply {
@@ -136,6 +138,7 @@ object LiveProtocol {
             alsoAlerted = emptyList(),
             escalateTo = null,
             escalateAt = null,
+            message = o.str("message")?.trim() ?: "",
         )
     }
 

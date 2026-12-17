@@ -210,3 +210,11 @@ test('stuck button shows as needs checking; a box battery warning shows on its r
     assert.equal(b.stuck, true);
     assert.equal(b.since, '2026-12-15T07:55:00');
 });
+
+test('a board warning named after a button that is not on the map still shows', async (t) => {
+    const { fd, src, map } = await setup(t, null);
+    fd.table(P + 'source_devices').find(r => r.device_key === 'test-btn-1').on_battery = true;
+    fd.seed(P + 'alerts', { source_id: src.id, source_ref: 'not-on-map:box-battery', level: 'AMBER', status: 'OPEN', started_at: '2026-12-15T07:50:00' });
+    const s = await map.snapshot();
+    assert.equal(s.cells[0].button.state, 'battery');
+});

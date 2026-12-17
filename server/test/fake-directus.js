@@ -15,6 +15,7 @@ function matches(item, f) {
             if (op === '_eq') return v === want || (v != null && String(v) === String(want));
             if (op === '_neq') return v !== want;
             if (op === '_in') return want.includes(v);
+            if (op === '_ends_with') return String(v || '').endsWith(want);
             if (op === '_null') return want ? v == null : v != null;
             throw new Error('fake directus: unsupported op ' + op);
         });
@@ -60,11 +61,17 @@ async function fakeDirectus({ token = 'test-server-token', users = {}, rowScopes
             const stamp = new Date(api.now()).toISOString().replace(/\.\d+Z$/, ''); // Directus dateTime: UTC, no zone
             const auto = { id: String(++seq), created_at: stamp, user_created: user };
             if (c.endsWith('acknowledgements')) auto.acknowledged_at = stamp;
+            for (const u of ['dedupe_key', 'delivery_key']) { // unique columns, as in Directus
+                if (body && body[u] != null && table(c).some(r => r[u] === body[u])) return send(400, { errors: [{ message: `Value for field "${u}" in collection "${c}" has to be unique.` }] });
+            }
+            const fail = api.failNext && api.failNext(c, body);
+            if (fail) return send(503, { errors: [{ message: 'Under pressure' }] });
             const row = Object.assign(auto, body);
             table(c).push(row);
             return send(200, { data: row });
         }
         if (req.method === 'PATCH' && id) {
+            if (api.failPatch && api.failPatch(c, id, body)) return send(503, { errors: [{ message: 'Under pressure' }] });
             const row = table(c).find(r => String(r.id) === id);
             if (!row) return send(404, { errors: [{ message: 'not found' }] });
             Object.assign(row, body);

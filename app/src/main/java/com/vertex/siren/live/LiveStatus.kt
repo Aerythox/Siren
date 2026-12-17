@@ -33,15 +33,20 @@ object LiveStatus {
 object AckQueue {
     private const val PREFS = "siren_acks"
     private const val PENDING = "pending"
-    private const val DONE = "done"
+    private const val DONE = "done"           // up to 0.3: a set without order, read once
+    private const val DONE_LIST = "done_list" // in order, so only the oldest are dropped
 
     fun add(ctx: Context, alertId: String) {
         edit(ctx, PENDING) { it + alertId }
-        edit(ctx, DONE) { (it + alertId).toList().takeLast(200).toSet() }
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().putString(DONE_LIST, ((ackedHere(ctx) - alertId) + alertId).toList().takeLast(200).joinToString(",")).apply()
     }
     fun remove(ctx: Context, alertId: String) = edit(ctx, PENDING) { it - alertId }
     fun all(ctx: Context): Set<String> = read(ctx, PENDING)
-    fun ackedHere(ctx: Context): Set<String> = read(ctx, DONE)
+    fun ackedHere(ctx: Context): Set<String> {
+        val saved = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(DONE_LIST, null)
+        return saved?.split(',')?.filter { it.isNotEmpty() }?.toSet() ?: read(ctx, DONE)
+    }
 
     private fun read(ctx: Context, key: String): Set<String> =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(key, emptySet())!!.toSet()
@@ -61,7 +66,7 @@ object Handled {
 
     fun add(ctx: Context, ids: Collection<String>) {
         val list = (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "")!!.split(',').filter { it.isNotEmpty() } + ids)
-            .distinct().takeLast(200)
+            .asReversed().distinct().take(200).asReversed() // newest last
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, list.joinToString(",")).apply()
     }
 }

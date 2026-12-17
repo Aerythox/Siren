@@ -5,7 +5,8 @@
  *
  * POST /ingest/button, HTTPS only (Authorization: Bearer <button key>):
  *   press   -> CRITICAL alert, rings step 1 of the source's routes. Retries of the same event reuse
- *              the alert; a new press while one is open folds into it (never re-rings).
+ *              the alert; a new press while one is OPEN (phones still ringing) folds into it. Once someone
+ *              has acknowledged, a new press is a new emergency: the old alert ends and phones ring again.
  *   test    -> recorded, shown as an already-cleared TEST alert; nobody is alerted.
  *   checkin -> last_seen_at / status. FAULT (cut cable) -> AMBER alert; back to NORMAL clears the
  *              fault and an acknowledged press alert (the button was reset after someone responded).
@@ -32,6 +33,7 @@ const TYPES = new Set(['press', 'test', 'checkin']);
 const CONTACTS = new Set(['NORMAL', 'PRESSED', 'FAULT']);
 const OPEN = ['OPEN', 'ACKNOWLEDGED'];
 const BOX_QUIET_MS = 100_000;
+const SAME_PRESS_MS = 10 * 60_000;
 
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 function sameText(a, b) {
@@ -74,6 +76,7 @@ function healthOf(body) {
 }
 
 function create({ directus, tablePrefix, core, log = () => {}, allowBench = false, settings = buttonSettings() }) {
+    const busy = new Map(); // device_key -> its last message still being handled
     const boxes = new Map(); // device_key -> ids on its board, from its last message (refilled after a restart)
     let healthColumns = null; // null = not tried yet, false = columns missing (until restart)
     const T = { devices: tablePrefix + 'source_devices', alerts: tablePrefix + 'alerts' };
@@ -124,11 +127,15 @@ function create({ directus, tablePrefix, core, log = () => {}, allowBench = fals
     async function press(row, event, now, heldAtBoot) {
         const dedupe_key = `${row.source_id}:${row.device_key}:${event}:CRITICAL`;
         const same = await directus.list(T.alerts, { filter: { dedupe_key: { _eq: dedupe_key } }, limit: 1 });
-        if (same.length) return same[0].id; // the button retried a press we already have
+        // The button retried a press we already have. But a replaced or wiped board counts its events from
+        // the start again, so an old finished alert with the same event is NOT this press: ring.
+        if (same.length && (OPEN.includes(same[0].status) || now - parseUtc(same[0].started_at) < SAME_PRESS_MS)) return same[0].id;
         const open = (await openAlerts(row.source_id, row.device_key)).filter(a => a.level === 'CRITICAL');
-        if (open.length) {
-            log(`alert ${open[0].id}: button ${row.device_key} pressed again (still open)`);
-            return open[0].id;
+        const ringing = open.find(a => a.status === 'OPEN');
+        if (ringing || (open.length && heldAtBoot)) {
+            const a = ringing || open[0];
+            log(`alert ${a.id}: button ${row.device_key} pressed again (${a.status === 'OPEN' ? 'still ringing' : 'restarted while held'})`);
+            return a.id;
         }
         const stuckRef = `${row.device_key}:stuck`;
         if (heldAtBoot) {
@@ -144,7 +151,11 @@ function create({ directus, tablePrefix, core, log = () => {}, allowBench = fals
             title: settings.pressTitle,
             message: settings.pressMessage.split('{place}').join(row.place),
             place: row.place, source_ref: row.device_key, value: null, limit_value: null, unit: null,
-        }, dedupe_key, now);
+        }, await core.freeKey(dedupe_key, now), now);
+        for (const a of open) { // acknowledged, then released and pressed again before a NORMAL got through
+            await directus.update(T.alerts, a.id, { status: 'CLEARED', cleared_at: iso(now) });
+            log(`alert ${a.id} ended: button ${row.device_key} pressed again, see alert ${alert.id}`);
+        }
         await clear(row.source_id, stuckRef, now, { why: `button ${row.device_key} pressed again` });
         return alert.id;
     }
@@ -161,10 +172,20 @@ function create({ directus, tablePrefix, core, log = () => {}, allowBench = fals
         log(`button ${row.device_key}: test press recorded`);
     }
 
-    /** One message from a button. Returns { code, body } for the HTTP reply. */
+    /**
+     * One message from a button. Returns { code, body } for the HTTP reply. One at a time per button:
+     * a retry that arrives while the first is still being saved must find its alert, not open another.
+     */
     async function handle(key, body, now = Date.now()) {
         const problem = problemWith(body);
         if (problem) return { code: 400, body: { ok: false, reason: problem } };
+        const before = busy.get(body.device);
+        const mine = (async () => { if (before) await before.catch(() => {}); return handleOne(key, body, now); })();
+        busy.set(body.device, mine);
+        try { return await mine; } finally { if (busy.get(body.device) === mine) busy.delete(body.device); }
+    }
+
+    async function handleOne(key, body, now) {
         const row = (await directus.list(T.devices, { filter: { device_key: { _eq: body.device } }, limit: 1 }))[0];
         // Same answer for an unknown button and a wrong key.
         if (!row || !key || !row.key_hash || !sameText(sha256(key), String(row.key_hash).toLowerCase())) {
@@ -175,6 +196,27 @@ function create({ directus, tablePrefix, core, log = () => {}, allowBench = fals
         if (box) boxes.set(row.device_key, box); else boxes.delete(row.device_key);
         const fw = String(body.fw || '').slice(0, 32);
         if (/-BENCH$/i.test(fw) && !allowBench) return { code: 403, body: { ok: false, reason: 'bench firmware refused' } };
+
+        // The alarm comes first. Nothing else may fail or delay a press: its bookkeeping errors are only logged.
+        const reply = { ok: true };
+        if (body.type === 'press') {
+            reply.alertId = await press(row, body.event, now, body.held_at_boot === true);
+            try { await bookkeeping(row, body, box, fw, now); } catch (e) { log(`button ${row.device_key}: press handled, but its status was not saved (${e.message})`); }
+        } else {
+            await bookkeeping(row, body, box, fw, now);
+        }
+        return { code: 200, body: reply };
+    }
+
+    /** Status, health and warnings after a message. Safe to repeat. */
+    async function bookkeeping(row, body, box, fw, now) {
+        // Checked on every message, not only when the status says OFFLINE: a warning left open by a failed
+        // save would otherwise hide the next outage. The box warning stays until every button on it is back.
+        await clear(row.source_id, `${row.device_key}:offline`, now, { why: `button ${row.device_key} is back online` });
+        if (box && (await openAlerts(row.source_id, `${box[0]}:box-offline`)).length
+            && !(await boxRows(box, row.source_id)).some(r => r.id !== row.id && r.status === 'OFFLINE')) {
+            await clear(row.source_id, `${box[0]}:box-offline`, now, { why: `all buttons on the board of ${row.device_key} are back online` });
+        }
 
         const patch = { last_seen_at: iso(now), status: body.contact === 'FAULT' ? 'FAULT' : 'ONLINE' };
         if (fw) patch.firmware_version = fw;
@@ -200,16 +242,6 @@ function create({ directus, tablePrefix, core, log = () => {}, allowBench = fals
         }
         if (row.status !== patch.status) log(`button ${row.device_key} is ${patch.status} (firmware ${fw || '?'})`);
 
-        if (row.status === 'OFFLINE') {
-            await clear(row.source_id, `${row.device_key}:offline`, now, { why: `button ${row.device_key} is back online` });
-            // The box warning stays until every button on it is back.
-            if (box && !(await boxRows(box, row.source_id)).some(r => r.id !== row.id && r.status === 'OFFLINE')) {
-                await clear(row.source_id, `${box[0]}:box-offline`, now, { why: `all buttons on the board of ${row.device_key} are back online` });
-            }
-        }
-
-        const reply = { ok: true };
-        if (body.type === 'press') reply.alertId = await press(row, body.event, now, body.held_at_boot === true);
         if (body.type === 'test') await testPress(row, body.event, now);
         if (body.contact === 'FAULT') {
             await problemAlert(row, 'fault', 'Emergency button fault: check its cable',
@@ -237,37 +269,40 @@ function create({ directus, tablePrefix, core, log = () => {}, allowBench = fals
             // Someone responded (acknowledged) and the button is reset: the episode is over.
             await clear(row.source_id, row.device_key, now, { onlyAcknowledged: true, why: `button ${row.device_key} reset after the response` });
         }
-        return { code: 200, body: reply };
     }
 
-    /** Buttons that stopped checking in. Never-seen buttons (just registered) are left alone. */
-    async function sweepOffline(now = Date.now()) {
+    /**
+     * Buttons that stopped checking in. Never-seen buttons (just registered) are left alone.
+     * watchingSince: when the server last started (or woke up, or got Directus back). Silence before
+     * that was the server's, not the button's.
+     */
+    async function sweepOffline(now = Date.now(), { watchingSince = 0 } = {}) {
         let n = 0;
+        const silentMs = (r) => now - Math.max(parseUtc(r.last_seen_at), watchingSince);
         const all = await directus.list(T.devices, { filter: { enabled: { _eq: true } } });
         const handled = new Set();
         for (const row of all) {
             if (!row.last_seen_at || row.status === 'OFFLINE' || handled.has(row.id)) continue;
             const limitMs = (Number(row.offline_after_seconds) || 180) * 1000;
-            if (now - parseUtc(row.last_seen_at) <= limitMs) continue;
+            if (silentMs(row) <= limitMs) continue;
 
             // Whole board silent? Its buttons check in every 60 s, up to 60 s apart, so when the first one
             // hits its limit the others have missed a check-in too (over BOX_QUIET_MS) if the board is down.
             const ids = boxes.get(row.device_key);
             const box = ids ? ids.map(k => all.find(r => r.device_key === k)).filter(r => r && r.source_id === row.source_id) : [];
-            if (box.length > 1 && box.every(r => r.last_seen_at && now - parseUtc(r.last_seen_at) > Math.min(BOX_QUIET_MS, limitMs))) {
-                for (const r of box) {
-                    handled.add(r.id);
-                    if (r.status !== 'OFFLINE') { await directus.update(T.devices, r.id, { status: 'OFFLINE' }); n++; }
-                }
+            if (box.length > 1 && box.every(r => r.last_seen_at && silentMs(r) > Math.min(BOX_QUIET_MS, limitMs))) {
+                for (const r of box) handled.add(r.id);
                 log(`buttons ${box.map(r => r.device_key).join(', ')} offline (same board, no check-in)`);
                 await boxAlert(ids, box, 'offline', 'Emergency buttons offline: a press may not get through',
                     "The emergency buttons at {places} stopped checking in. They share one box, so Siren won't hear a press in any of these rooms. Check the box's power and Wi-Fi now.", now);
+                // Status last: if the warning couldn't be saved, the next sweep tries again.
+                for (const r of box) if (r.status !== 'OFFLINE') { await directus.update(T.devices, r.id, { status: 'OFFLINE' }); n++; }
                 continue;
             }
-            await directus.update(T.devices, row.id, { status: 'OFFLINE' });
             log(`button ${row.device_key} offline (no check-in for ${Math.round(limitMs / 1000)} s)`);
             await problemAlert(row, 'offline', 'Emergency button offline: a press may not get through',
                 `The emergency button at ${row.place} stopped checking in. Its buzzer still works locally, but Siren won't hear a press. Check its power and Wi-Fi.`, now);
+            await directus.update(T.devices, row.id, { status: 'OFFLINE' });
             n++;
         }
         return n;

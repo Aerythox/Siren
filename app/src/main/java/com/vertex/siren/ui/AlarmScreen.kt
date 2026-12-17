@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,7 +45,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +70,7 @@ private val DarkRed = Color(0xFF7F1D1D)
 @Composable
 fun AlarmScreen(
     ringing: AlarmController.Ringing,
+    waiting: List<com.vertex.siren.model.Alert> = emptyList(), // ring next
     onAcknowledge: () -> Unit,
     onSilence: () -> Unit,
     onUnlock: () -> Unit,
@@ -79,6 +83,8 @@ fun AlarmScreen(
     val a = ringing.alert
     val acked = ringing.isAcknowledged
     val silenced = ringing.isSilenced(now)
+    val (bigLine, underLine) = Format.headline(a)
+    val buttonAlarm = Format.isButtonAlarm(a)
 
     Column(
         Modifier
@@ -100,7 +106,7 @@ fun AlarmScreen(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.semantics(mergeDescendants = true) {
-                    contentDescription = "Critical alert. ${a.title}. ${a.place}. ${Format.reading(a.value, a.unit)}, limit ${Format.reading(a.limit, a.unit)}."
+                    contentDescription = "Critical alert. $bigLine. $underLine." + (Format.readingAndLimit(a)?.let { " $it." } ?: "")
                 },
             ) {
                 Icon(painterResource(R.drawable.ic_octagon), contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
@@ -108,10 +114,15 @@ fun AlarmScreen(
                 Text("CRITICAL", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
             Column {
-                Text(a.title, color = Color.White, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+                Text(bigLine, color = Color.White, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.semantics { heading() })
                 Spacer(Modifier.height(6.dp))
-                Text(a.place, color = Secondary, fontSize = 15.sp)
+                if (buttonAlarm) Text(underLine, color = Color.White, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+                else Text(underLine, color = Secondary, fontSize = 15.sp)
+                if (buttonAlarm && a.message.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(a.message, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp)
+                }
             }
             Column(
                 Modifier
@@ -120,19 +131,20 @@ fun AlarmScreen(
                     .background(Color(0f, 0f, 0f, 0.28f))
                     .padding(20.dp),
             ) {
-                Row(verticalAlignment = Alignment.Bottom) {
+                if (!a.value.isNaN()) Row(verticalAlignment = Alignment.Bottom) {
                     Text(Format.reading(a.value, a.unit), color = Color.White, fontSize = 56.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(12.dp))
                     if (a.trend != com.vertex.siren.model.Trend.UNKNOWN) Text(Format.trendWords(a.trend), color = Secondary, fontSize = 16.sp, modifier = Modifier.padding(bottom = 12.dp))
                 }
                 Text(
-                    "Limit ${Format.reading(a.limit, a.unit)} · since ${Format.clock(a.startedAt)} · ${Format.ago(a.startedAt, now)}",
+                    (if (a.limit.isNaN()) "Since" else "Limit ${Format.reading(a.limit, a.unit)} · since") +
+                        " ${Format.clock(a.startedAt)} · ${Format.ago(a.startedAt, now)}",
                     color = Secondary, fontSize = 15.sp,
                 )
             }
             if (acked) {
                 val at = Format.clock(ringing.acknowledgedAt!!)
-                val stays = "Sound off for everyone. Escalation stopped. ${Format.staysOpen(a)}"
+                val stays = Format.afterAck(a)
                 val (head, body) = when (ringing.end) {
                     AlarmController.End.CLEARED -> Format.ended(a, at)
                     AlarmController.End.ACK_ELSEWHERE -> "Acknowledged by someone else · $at" to stays
@@ -141,6 +153,15 @@ fun AlarmScreen(
                 Text(head, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text(body, color = Secondary, fontSize = 15.sp)
             } else {
+                ringing.previous?.let { p ->
+                    Text(
+                        Format.previousEnded(p.alert, Format.clock(p.acknowledgedAt ?: now),
+                            elsewhere = p.end == AlarmController.End.ACK_ELSEWHERE, cleared = p.end == AlarmController.End.CLEARED),
+                        color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    )
+                }
+                Format.alsoRinging(waiting, a)?.let { Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                 Format.escalation(a, now)?.let { Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                 Format.alsoAlerted(a)?.let { Text(it, color = Secondary, fontSize = 15.sp) }
                 if (silenced) {
@@ -150,7 +171,8 @@ fun AlarmScreen(
         }
 
         if (!acked) {
-            HoldToAcknowledge(onAcknowledge)
+            // A new hold per alarm: holding for one room can't run on into the next room's alarm.
+            key(a.id) { HoldToAcknowledge(onAcknowledge) }
             OutlinedButton(
                 onClick = onSilence,
                 enabled = !silenced,

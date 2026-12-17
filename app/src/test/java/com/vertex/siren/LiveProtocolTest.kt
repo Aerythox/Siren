@@ -61,28 +61,28 @@ class LiveProtocolTest {
             row("d3", "PUSH", alertJson("a2", "AMBER")),
             row("d4", "ALARM", alertJson("a3", status = "ACKNOWLEDGED")),
         )) as LiveProtocol.Event.Deliveries).rows
-        val acts = Decisions.forDeliveries(rows, handled = emptySet(), ringingAlertId = null, ackedHere = emptySet())
+        val acts = Decisions.forDeliveries(rows, handled = emptySet(), ringing = emptySet(), ackedHere = emptySet())
         assertEquals(2, acts.size)
         assertTrue(acts[0] is Decisions.Action.Ring)
         assertTrue(acts[1] is Decisions.Action.Notify)
         // Amber already handled: no second notification on reconnect.
-        val again = Decisions.forDeliveries(rows, setOf("d3"), ringingAlertId = "a1", ackedHere = emptySet())
+        val again = Decisions.forDeliveries(rows, setOf("d3"), ringing = setOf("a1"), ackedHere = emptySet())
         assertTrue(again.isEmpty())
     }
 
     @Test fun catchUpReRingsUnlessAcknowledgedHere() {
         val rows = (LiveProtocol.parse(deliveries("init", row("d1", "ALARM", alertJson("a1")))) as LiveProtocol.Event.Deliveries).rows
         // Siren was killed mid-alarm: same delivery, nothing ringing now -> ring again.
-        assertEquals(1, Decisions.forDeliveries(rows, setOf("d1"), null, emptySet()).size)
+        assertEquals(1, Decisions.forDeliveries(rows, setOf("d1"), emptySet(), emptySet()).size)
         // Acknowledged on this phone (server not caught up yet) -> never re-ring.
-        assertTrue(Decisions.forDeliveries(rows, setOf("d1"), null, setOf("a1")).isEmpty())
+        assertTrue(Decisions.forDeliveries(rows, setOf("d1"), emptySet(), setOf("a1")).isEmpty())
     }
 
     @Test fun ackOrClearElsewhereStopsOnlyTheRingingAlert() {
         val rows = listOf(LiveProtocol.AlertStatus("a1", Status.ACKNOWLEDGED), LiveProtocol.AlertStatus("a9", Status.CLEARED))
-        val acts = Decisions.forAlerts(rows, ringingAlertId = "a1")
+        val acts = Decisions.forAlerts(rows, ringing = setOf("a1"))
         assertEquals(listOf(Decisions.Action.Stop("a1", Status.ACKNOWLEDGED)), acts)
-        assertTrue(Decisions.forAlerts(listOf(LiveProtocol.AlertStatus("a1", Status.OPEN)), "a1").isEmpty())
+        assertTrue(Decisions.forAlerts(listOf(LiveProtocol.AlertStatus("a1", Status.OPEN)), setOf("a1")).isEmpty())
     }
 
     @Test fun backoffAndServerRow() {

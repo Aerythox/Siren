@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
                 repeat(10) { now = System.currentTimeMillis(); delay(1000) }
             }
         }
-        val s = state
+        val s = state?.let { RoomsApi.withPlan(it, RoomsApi.plan) }
         val room = s?.let { st -> openRoomId?.let { id -> st.rooms.firstOrNull { it.id == id } } ?: st.roomForButton(openRoomButton) }
         when {
             tab == Tab.WIFI -> ButtonWifiScreen(s, roomsProblem, now)
@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler { openRoomId = null; openRoomButton = null }
                 ButtonCardScreen(room, s, roomsProblem, now, onBack = { openRoomId = null; openRoomButton = null })
             }
-            else -> RoomsScreen(s, roomsProblem, now, onRoom = { openRoomId = it; openRoomButton = null })
+            else -> RoomsScreen(s, RoomsApi.plan, roomsProblem, now, onRoom = { openRoomId = it; openRoomButton = null })
         }
     }
 

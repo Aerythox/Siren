@@ -39,7 +39,10 @@
     function roomView(c) {
         const b = c.button;
         const tempLive = c.temp && c.temp.state === 'ok';
-        if (!b) return { st: '', tag: null };
+        // No button linked: without a temperature either, nobody is watching this room (same rule as the app).
+        // No banner: nothing has happened.
+        if (!b) return tempLive ? { st: 'st-grey', tag: 'NO BUTTON LINKED' }
+            : { st: 'st-unset', tag: 'NOT SET UP', msg: 'No button linked · no temperature data. Check this room in person.' };
         const by = b.ackedBy || 'Someone';
         switch (b.state) {
             case 'alarm': return {
@@ -128,9 +131,12 @@
                     }
                     const tag = el('span', 'tag');
                     tag.append(el('span', 'dot'), v.tag);
-                    st.append(tag, el('span', 'msg', v.msg));
+                    st.appendChild(tag);
+                    if (v.msg) st.appendChild(el('span', 'msg', v.msg));
                     if (v.meta) st.appendChild(el('span', 'meta', v.meta));
                     s.appendChild(st);
+                }
+                if (c.button) {
                     const btn = el('span', `btn w-${c.buttonWall || 'bottom'}`);
                     btn.title = 'Emergency button';
                     btn.setAttribute('aria-hidden', 'true');

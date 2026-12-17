@@ -39,7 +39,7 @@ data class Room(
 /** state: ok | stale | missing | unknown. value only when ok. */
 data class Temp(val state: String, val value: Double?, val at: Long?)
 
-/** state: ok | alarm | acked | fault | offline | battery | unknown | disabled. */
+/** state: ok | alarm | acked | fault | offline | battery | unknown | disabled | nodata (in the settings, nothing heard from the server). */
 data class ButtonInfo(
     val state: String,
     val key: String,
@@ -58,7 +58,12 @@ data class ButtonInfo(
     val ssid: String?,
     val lastPressAt: Long?,
     val lastTestAt: Long?,
-)
+    /** The button's own status in Siren (OFFLINE...). An open alarm or fault hides it in [state]. */
+    val status: String?,
+) {
+    /** Not heard from: what it last sent may no longer be true, also while its alarm is open. */
+    val offline: Boolean get() = state == "offline" || status == "OFFLINE"
+}
 
 object RoomsApi {
     sealed class Result {
@@ -91,6 +96,33 @@ object RoomsApi {
         if (r is Result.Ok) _state.value = r.state
         return r
     }
+
+    /** This company's own floor plan, baked in at build: shown until the server sends one. */
+    val plan: RoomsState? by lazy { planFrom(BuildConfig.COMPANY_JSON) }
+
+    /**
+     * Pure; unit-tested. The "layout" of siren-company.json as rooms without live data. There, "button"
+     * and "probe" are only ids, so a room that has them says "no data", never "OK". Null = no layout.
+     */
+    fun planFrom(companyJson: String): RoomsState? {
+        val o = runCatching { JsonParser.parseString(companyJson).asJsonObject }.getOrNull() ?: return null
+        val layout = o.get("layout")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+        val cells = layout.mapNotNull { e ->
+            val c = e.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+            when (val cell = cell(c)) {
+                is Room -> cell.copy(
+                    temp = c.str("probe")?.takeIf { it.isNotBlank() }?.let { Temp("unknown", null, null) },
+                    button = c.str("button")?.takeIf { it.isNotBlank() }?.let { key -> button(JsonObject()).copy(state = "nodata", key = key) },
+                )
+                else -> cell
+            }
+        }
+        return if (cells.isEmpty()) null else RoomsState(o.str("mapTitle") ?: "Cold rooms", 0L, false, cells)
+    }
+
+    /** Pure; unit-tested. The server's rooms, or the [plan]'s when the server has none set up. */
+    fun withPlan(state: RoomsState, plan: RoomsState?): RoomsState =
+        if (state.cells.isEmpty() && plan != null) state.copy(title = plan.title, cells = plan.cells) else state
 
     /** Pure; unit-tested. */
     fun parse(code: Int, text: String?, now: Long): Result {
@@ -129,6 +161,7 @@ object RoomsApi {
         ssid = o.str("ssid"),
         lastPressAt = time(o.str("lastPressAt")),
         lastTestAt = time(o.str("lastTestAt")),
+        status = o.str("status"),
     )
 
     /** Directus dateTime has no zone and is UTC. */

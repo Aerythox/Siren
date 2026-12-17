@@ -29,6 +29,7 @@ data class Alert(
     val alsoAlerted: List<String>,
     val escalateTo: String?,     // who gets alerted next if nobody acknowledges
     val escalateAt: Long?,       // epoch ms
+    val message: String = "",    // the server's instructions: "Check on the person first…"
 )
 
 /** Made-up alerts for step 1 (no server yet). Demo limits follow Moe's freezer rules. */
@@ -75,6 +76,8 @@ object TestAlerts {
         escalateTo = null,
         escalateAt = null,
     )
+
+    fun isTest(id: String) = id == CRITICAL_ID || id == AMBER_ID
 
     fun byId(id: String?, now: Long = System.currentTimeMillis()): Alert? = when (id) {
         CRITICAL_ID -> critical(now)

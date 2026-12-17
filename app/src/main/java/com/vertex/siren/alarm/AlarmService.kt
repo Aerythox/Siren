@@ -65,6 +65,7 @@ class AlarmService : Service() {
     private suspend fun watchState() {
         var wasSilenced = false
         var lastNotified = 0L
+        var shown: List<String>? = null
         while (scope.isActive) {
             val now = System.currentTimeMillis()
             val st = AlarmController.state.value
@@ -76,8 +77,11 @@ class AlarmService : Service() {
             if (silenced && !wasSilenced) stopSound()
             if (!silenced && wasSilenced) startSound()
             wasSilenced = silenced
-            // Refresh the countdown text in the notification now and then.
-            if (now - lastNotified > 15_000) {
+            // Refresh the notification now and then (countdown), and at once when the alarm or the line behind it changes.
+            val inLine = listOf(st.alert.id) + AlarmController.waiting.value.map { it.id }
+            if (now - lastNotified > 15_000 || shown != inLine) {
+                shown = inLine
+                wakeLock?.acquire(WAKE_MS) // renewed, so a long alarm never goes quiet
                 goForeground(buildNotification())
                 lastNotified = now
             }
@@ -111,7 +115,7 @@ class AlarmService : Service() {
 
         val a = st.alert
         val screen = alarmScreenIntent(this)
-        val details = listOfNotNull(Format.summary(a, now), Format.escalation(a, now)).joinToString("\n")
+        val details = Format.alarmDetails(a, AlarmController.waiting.value, now)
         return b
             .setSubText("CRITICAL")
             .setContentTitle(a.title)
@@ -121,7 +125,7 @@ class AlarmService : Service() {
             .setShowWhen(true)
             .setFullScreenIntent(screen, true)
             .setContentIntent(screen)
-            .addAction(0, "Acknowledge", ActionReceiver.pending(this, ActionReceiver.ACTION_ACK))
+            .addAction(0, "Acknowledge", ActionReceiver.pending(this, ActionReceiver.ACTION_ACK, a.id))
             .addAction(0, "Open", screen)
             .build()
     }
@@ -179,7 +183,7 @@ class AlarmService : Service() {
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Siren:alarm").apply {
             setReferenceCounted(false)
-            acquire(30 * 60_000L)
+            acquire(WAKE_MS)
         }
     }
 
@@ -202,6 +206,7 @@ class AlarmService : Service() {
     companion object {
         private const val TAG = "SirenAlarm"
         const val NOTIFICATION_ID = 1
+        private const val WAKE_MS = 30 * 60_000L
         const val EXTRA_ALERT_ID = "alert_id"
 
         fun startIntent(ctx: Context, alertId: String) =

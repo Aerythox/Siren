@@ -29,7 +29,7 @@ h1 { margin: 0; font-family: var(--display); font-weight: 300; font-size: 44px; 
 .banners { display: flex; flex-direction: column; gap: 10px; }
 .banners:empty { display: none; }
 .banner { display: flex; align-items: center; gap: 16px; padding: 18px 24px; border-radius: 14px; }
-.banner .tag { font-family: var(--display); font-weight: 700; font-size: 14px; letter-spacing: 2px; padding: 6px 10px; border-radius: 8px; border: 1.5px solid currentColor; white-space: nowrap; }
+.banner .tag { font-family: var(--display); font-weight: 700; font-size: 14px; letter-spacing: 2px; padding: 6px 10px; border-radius: 8px; border: 1.5px solid currentColor; white-space: nowrap; color: inherit; }
 .banner .text { font-size: 20px; font-weight: 600; }
 .banner .hint { margin-left: auto; font-size: 15px; opacity: .85; }
 .b-alarm { background: var(--red); color: #fff; }
@@ -46,6 +46,8 @@ h1 { margin: 0; font-family: var(--display); font-weight: 300; font-size: 44px; 
 .st-alarm { background: var(--red); }
 .st-acked { background: var(--red-dark); }
 .st-amber { box-shadow: inset 0 0 0 3px var(--amber); }
+/* Not set up: dashed, so it's never taken for a warning (solid). */
+.st-unset { outline: 3px dashed var(--amber); outline-offset: -3px; }
 .empty { flex: 1; display: grid; place-items: center; color: var(--muted); font-size: 18px; padding: 32px; text-align: center; }
 
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -69,6 +71,8 @@ h1 { margin: 0; font-family: var(--display); font-weight: 300; font-size: 44px; 
 .st-alarm .tag .dot, .st-acked .tag .dot { background: #fff; }
 .st-amber .tag { color: var(--amber-text); }
 .st-amber .tag .dot { background: var(--amber); }
+.st-unset .tag { color: var(--amber-text); }
+.st-unset .tag .dot { background: none; border: 2px solid var(--amber); }
 .st-grey .tag .dot { background: var(--wall); }
 .msg { font-size: 18px; font-weight: 500; line-height: 1.35; }
 .meta { font-size: 14px; color: var(--muted); line-height: 1.4; }
@@ -90,9 +94,29 @@ h1 { margin: 0; font-family: var(--display); font-weight: 300; font-size: 44px; 
 .k-ok { border-radius: 5px; background: var(--green); }
 .k-red { border-radius: 2px; background: var(--red); }
 .k-amber { border-radius: 2px; border: 2px solid var(--amber); }
+.k-unset { border-radius: 2px; border: 2px dashed var(--amber); }
+.legend .k-unset { width: 16px; height: 12px; }
 .legend .k-door { width: 22px; border-radius: 2px; border: 2px solid var(--soft); }
 .legend .k-btn { width: 12px; height: 12px; border-radius: 3px; border: 2px solid var(--muted); }
 .legend .note { margin-left: auto; }
+
+/* Short wall screens (1280x720, 1366x768, or 1080p with browser bars): nobody scrolls a wall, so everything fits. */
+@media (min-width: 861px) and (max-height: 960px) {
+  .page { gap: 16px; padding: 16px 48px 16px; }
+  .top { padding-bottom: 12px; }
+  h1, .clock { font-size: 32px; }
+  .banners { gap: 8px; }
+  .banner { padding: 8px 20px; }
+  .legend { gap: 6px 24px; }
+  .plan { min-height: 0; }
+  .cell { gap: 12px; padding: 20px 24px 32px; }
+  .rid { font-size: 44px; }
+  .temp .v { font-size: 52px; }
+  .temp .v small { font-size: 24px; }
+  .status { gap: 6px; }
+  .st-alarm .tag, .st-acked .tag { font-size: 17px; }
+  .msg { font-size: 17px; }
+}
 
 /* Narrow screens (a phone checking the map): rooms stack, doors hidden. */
 @media (max-width: 860px) {

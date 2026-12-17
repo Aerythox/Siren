@@ -127,10 +127,12 @@ function create({ directus, tablePrefix, layout, fetchDevices = null, probeStale
     async function buttonData() {
         if (!keys.length) return { rows: new Map(), alerts: [], ackNames: new Map() };
         const rows = await directus.list(T.devices, { filter: { device_key: { _in: keys } } });
-        const refs = keys.flatMap(k => [k, `${k}:fault`, `${k}:stuck`, `${k}:battery`, `${k}:box-battery`]);
+        const refs = keys.flatMap(k => [k, `${k}:fault`, `${k}:stuck`, `${k}:battery`]);
         const sources = [...new Set(rows.map(r => r.source_id))];
         const alerts = sources.length ? await directus.list(T.alerts, {
-            filter: { _and: [{ source_id: { _in: sources } }, { source_ref: { _in: refs } }, { status: { _in: OPEN } }] },
+            filter: { _and: [{ source_id: { _in: sources } }, 
+                // A board's warning is named after its first button, which may not be on this map.
+                { _or: [{ source_ref: { _in: refs } }, { source_ref: { _ends_with: ':box-battery' } }] }, { status: { _in: OPEN } }] },
         }) : [];
         const ackNames = new Map();
         const ackedIds = alerts.filter(a => a.status === 'ACKNOWLEDGED').map(a => a.id);
